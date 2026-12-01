@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -36,6 +37,9 @@ public final class FileMappingCli {
     private static final String FAILED = "Move failed";
     private static final String NOT_FOUND = "Not found";
     private static final String CONFLICT = "Mapping conflict";
+    private static final String[] LOG_COLUMNS = {
+        "Time", "Identifier", "File Name", "Source", "Destination", "Status", "Reason"
+    };
 
     private static final String DATE_HEADER = "FILE_CREATE_DATETIME";
     private static final String TYPE_HEADER = "GC_CTX_TYPE_CD";
@@ -69,7 +73,7 @@ public final class FileMappingCli {
             out.println("       [--sheet NAME] [--file-column HEADER] [--id-column HEADER]");
             out.println("       [--result RESULT.xlsx] [--apply]");
             out.println("All nested source directories are scanned. File names are matched exactly.");
-            out.println("Default: preview only. Use --apply to move files and write the result workbook and log.");
+            out.println("Default: preview only. Use --apply to move files and write the result workbook and logs.");
             return 0;
         }
         try {
@@ -149,49 +153,81 @@ public final class FileMappingCli {
     }
 
     private static int execute(Config cfg, Plan plan, PrintStream out, PrintStream err) throws Exception {
-        Path log = cfg.result.resolveSibling(
-                cfg.result.getFileName().toString().replaceFirst("(?i)\\.xlsx$", "") + "_log.csv");
+        String logStem = cfg.result.getFileName().toString().replaceFirst("(?i)\\.xlsx$", "") + "_log";
+        Path log = cfg.result.resolveSibling(logStem + ".csv");
+        Path excelLog = cfg.result.resolveSibling(logStem + ".xlsx");
         Files.createDirectories(cfg.result.getParent());
         if (Files.exists(cfg.result, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("Result workbook already exists: " + cfg.result);
         }
+        if (Files.exists(excelLog, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Excel log already exists: " + excelLog);
+        }
         Path draft = Files.createTempFile(cfg.result.getParent(), ".file-mapping-", ".xlsx");
-        boolean rowFailures;
-        try {
+        Path logDraft = null;
+        boolean rowFailures = false;
+        try (ExcelRunLog workbookLog = new ExcelRunLog(LOG_COLUMNS)) {
+            logDraft = Files.createTempFile(cfg.result.getParent(), ".file-mapping-log-", ".xlsx");
             try (BufferedWriter writer = Files.newBufferedWriter(
                     log, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-                csv(writer, "Time", "Identifier", "File Name", "Source", "Destination", "Status", "Reason");
+                csv(writer, (Object[]) LOG_COLUMNS);
                 for (Map.Entry<String, Match> entry : plan.files.entrySet()) {
                     String filename = entry.getKey();
                     Match match = entry.getValue();
                     Collections.sort(match.sources);
                     for (Path source : match.sources) {
-                        deliver(cfg, writer, filename, match, source);
+                        deliver(cfg, writer, workbookLog, filename, match, source);
                     }
                 }
             }
-            rowFailures = plan.rows.values().stream().anyMatch(row -> {
-                String status = row.outcome()[0];
-                return FAILED.equals(status) || CONFLICT.equals(status);
-            });
+            Map<Path, Long> successes = new TreeMap<>();
+            long ungroupedSuccesses = 0;
+            for (MappingRow row : plan.rows.values()) {
+                String status = row.resultStatus();
+                if (MAPPED.equals(status)) {
+                    if (row.group == null) {
+                        ungroupedSuccesses++;
+                    } else {
+                        successes.merge(row.group, 1L, Long::sum);
+                    }
+                } else if (FAILED.equals(status) || CONFLICT.equals(status)) {
+                    rowFailures = true;
+                }
+            }
             WorkbookIO.writeResult(cfg.excel, cfg.sheet, draft, number -> {
                 MappingRow row = plan.rows.get(number);
                 return row == null ? null : row.outcome();
             });
             Files.move(draft, cfg.result);
+            out.println("Result: " + cfg.result);
+            out.println("Log: " + log);
+            for (Map.Entry<Path, Long> group : successes.entrySet()) {
+                workbookLog.summary(group.getKey().getName(0).toString(), group.getKey().getName(1).toString(),
+                        group.getValue());
+            }
+            if (ungroupedSuccesses > 0) {
+                workbookLog.summary("", "未分组", ungroupedSuccesses);
+            }
+            workbookLog.write(logDraft);
+            Files.move(logDraft, excelLog);
+            out.println("Excel log: " + excelLog);
         } catch (Exception ex) {
             err.println("If file delivery started, check this log before retrying: " + log);
             throw ex;
         } finally {
-            Files.deleteIfExists(draft);
+            try {
+                Files.deleteIfExists(draft);
+            } finally {
+                if (logDraft != null) {
+                    Files.deleteIfExists(logDraft);
+                }
+            }
         }
-        out.println("Result: " + cfg.result);
-        out.println("Log: " + log);
         return rowFailures ? 1 : 0;
     }
 
-    private static void deliver(Config cfg, BufferedWriter log, String filename, Match match, Path source)
-            throws IOException {
+    private static void deliver(Config cfg, BufferedWriter log, ExcelRunLog workbookLog,
+                                String filename, Match match, Path source) throws IOException {
         boolean complete = true;
         for (Map.Entry<Path, DeliveryStatus> entry : match.destinations.entrySet()) {
             Path folder = cfg.target.resolve(entry.getKey());
@@ -210,7 +246,7 @@ public final class FileMappingCli {
                 status.fail(failure);
                 complete = false;
             }
-            csv(log, LocalDateTime.now(), folder.getFileName(), filename, source, destination,
+            logDelivery(log, workbookLog, LocalDateTime.now(), folder.getFileName(), filename, source, destination,
                     failure.isEmpty() ? MAPPED : FAILED, failure);
         }
         log.flush();
@@ -222,10 +258,16 @@ public final class FileMappingCli {
                 for (DeliveryStatus status : match.destinations.values()) {
                     status.fail(failure);
                 }
-                csv(log, LocalDateTime.now(), "", filename, source, "", FAILED, failure);
+                logDelivery(log, workbookLog, LocalDateTime.now(), "", filename, source, "", FAILED, failure);
                 log.flush();
             }
         }
+    }
+
+    private static void logDelivery(BufferedWriter csvLog, ExcelRunLog workbookLog, Object... fields)
+            throws IOException {
+        csv(csvLog, fields);
+        workbookLog.detail(fields);
     }
 
     private static void createDestination(Config cfg, Path relative) throws IOException {
@@ -440,14 +482,19 @@ public final class FileMappingCli {
             reason = explanation;
         }
 
-        String[] outcome() {
+        String resultStatus() {
             if (status != null) {
-                return new String[]{status, reason};
+                return status;
             }
             if (delivery.failure != null) {
-                return new String[]{FAILED, delivery.failure};
+                return FAILED;
             }
-            return new String[]{delivery.mapped ? MAPPED : NOT_FOUND, ""};
+            return delivery.mapped ? MAPPED : NOT_FOUND;
+        }
+
+        String[] outcome() {
+            String message = status != null ? reason : delivery.failure;
+            return new String[]{resultStatus(), message == null ? "" : message};
         }
     }
 
