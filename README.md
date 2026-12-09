@@ -2,14 +2,12 @@
 
 文件匹配与分类工具提供 Windows 图形界面和 AIX Java 命令行版。
 
-## AIX Java 版（v1.4.0）
+## AIX Java 版（v1.3.1）
 
 AIX 版需要 Java 8 或更高版本。它会递归扫描源目录的所有子目录，按完整文件名精确匹配，并依据 Excel 中的年份、业务类型和编号归档。默认执行预检查，加入 `--apply` 后才移动文件。
 
-正式运行同时生成结果 Excel、原有 CSV 日志和新的 Excel 日志。Excel 日志提供操作明细，以及按年份和业务类型汇总的成功归档行数。
-
-- [下载 AIX Java 运行包](https://github.com/slybc1/file-mapping-tool/releases/download/v1.4.0/FileMappingTool-v1.4.0-AIX-Java.zip)
-- [下载可直接上传到 AIX 的 JAR](https://github.com/slybc1/file-mapping-tool/releases/download/v1.4.0/file-mapping-aix-v1.4.0.jar)
+- [下载 AIX Java 运行包](https://github.com/slybc1/file-mapping-tool/releases/download/v1.3.1/FileMappingTool-v1.3.1-AIX-Java.zip)
+- [下载可直接上传到 AIX 的 JAR](https://github.com/slybc1/file-mapping-tool/releases/download/v1.3.1/file-mapping-aix-v1.3.1.jar)
 - [AIX 运行说明和命令示例](AIX-Java/README.md)
 
 ## Windows 文件包（v1.2.0）

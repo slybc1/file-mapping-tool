@@ -14,12 +14,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
-import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -39,9 +37,9 @@ public class FileMappingCliTest {
     @Test
     public void previewsAndThenMovesGroupedFilesFromDeepNestedDirectories() throws IOException {
         Path source = temp.newFolder("source").toPath();
-        Path firstReport = write(source.resolve("north/archive/old,retained/layer4/Report.pdf"), "first");
+        Path firstReport = write(source.resolve("north/archive/old/layer4/Report.pdf"), "first");
         Path secondReport = write(source.resolve("south/backup/Report.pdf"), "second");
-        Path notes = write(source.resolve("north/archive/old,retained/layer4/Notes.txt"), "notes");
+        Path notes = write(source.resolve("north/archive/old/layer4/Notes.txt"), "notes");
         Path caseMismatch = write(source.resolve("west/more/report.PDF"), "not an exact match");
         Path excel = temp.getRoot().toPath().resolve("input.xlsx");
         writeWorkbook(excel);
@@ -52,8 +50,6 @@ public class FileMappingCliTest {
         Path wo2026 = target.resolve("2026/WO/77");
         Path existing = write(wo2025.resolve("Report.pdf"), "existing");
         Path result = temp.getRoot().toPath().resolve("result.xlsx");
-        Path csvLog = result.resolveSibling("result_log.csv");
-        Path excelLog = result.resolveSibling("result_log.xlsx");
         List<String> args = Arrays.asList(
             "--excel", excel.toString(), "--source", source.toString(),
             "--target", target.toString(), "--sheet", "Export",
@@ -66,8 +62,6 @@ public class FileMappingCliTest {
         assertTrue(Files.isRegularFile(secondReport));
         assertTrue(Files.isRegularFile(notes));
         assertFalse(Files.exists(result));
-        assertFalse(Files.exists(csvLog));
-        assertFalse(Files.exists(excelLog));
         assertFalse(Files.exists(pm2025));
         assertFalse(Files.exists(wo2026));
         assertEquals(set("Report.pdf"), fileNames(wo2025));
@@ -90,7 +84,6 @@ public class FileMappingCliTest {
         assertEquals("not an exact match", contents(caseMismatch));
         assertEquals(Arrays.asList("Mapped", "Mapped", "Mapped", "Mapped", "Mapped", "Not found"),
             rowStatuses(result));
-        assertLogWorkbook(excelLog, csvLog, set("2025/WO/3", "2025/PM/1", "2026/WO/1"));
     }
 
     @Test
@@ -124,8 +117,6 @@ public class FileMappingCliTest {
         assertTrue(Files.isRegularFile(invalid));
         assertFalse(Files.exists(target.resolve("2016/COC/1002")));
         assertEquals(Arrays.asList("Mapped", "Move failed"), rowStatuses(result));
-        assertLogWorkbook(result.resolveSibling("db2-result_log.xlsx"),
-            result.resolveSibling("db2-result_log.csv"), set("2016/COC/1"));
 
         List<String> explicit = new ArrayList<>(options);
         explicit.addAll(Arrays.asList("--file-column", "FILE_NAME", "--result", root.resolve("override.xlsx").toString()));
@@ -133,37 +124,6 @@ public class FileMappingCliTest {
         assertEquals("alternate file", contents(folder.resolve("generic.csv")));
         assertFalse(Files.exists(generic));
         assertTrue(Files.isRegularFile(invalid));
-    }
-
-    @Test
-    public void summarizesOnlyMappedRowsForAnUngroupedWorkbook() throws IOException {
-        Path root = temp.getRoot().toPath();
-        Path source = temp.newFolder("source").toPath();
-        Path mapped = write(source.resolve("mapped.csv"), "available");
-        Path failed = write(source.resolve("failed.csv"), "cannot deliver");
-        Path excel = root.resolve("legacy.xlsx");
-        try (XSSFWorkbook workbook = new XSSFWorkbook(); OutputStream output = Files.newOutputStream(excel)) {
-            Sheet sheet = workbook.createSheet("Export");
-            addRow(sheet, 0, "WO_NO", "FILE_NAME");
-            addRow(sheet, 1, "A1", "mapped.csv");
-            addRow(sheet, 2, "A1", "mapped.csv");
-            addRow(sheet, 3, "A1", "missing.csv");
-            addRow(sheet, 4, "blocked", "failed.csv");
-            workbook.write(output);
-        }
-
-        Path target = root.resolve("target");
-        write(target.resolve("blocked"), "an existing file prevents folder creation");
-        Path result = root.resolve("legacy-result.xlsx");
-        assertExitCode(Arrays.asList("--excel", excel.toString(), "--source", source.toString(),
-            "--target", target.toString(), "--result", result.toString(), "--apply"), 1);
-
-        assertEquals(Arrays.asList("Mapped", "Mapped", "Not found", "Move failed"), rowStatuses(result));
-        assertEquals("available", contents(target.resolve("A1/mapped.csv")));
-        assertFalse(Files.exists(mapped));
-        assertTrue(Files.isRegularFile(failed));
-        assertLogWorkbook(result.resolveSibling("legacy-result_log.xlsx"),
-            result.resolveSibling("legacy-result_log.csv"), set("/未分组/2"));
     }
 
     private static void writeWorkbook(Path path) throws IOException {
@@ -220,46 +180,6 @@ public class FileMappingCliTest {
             }
             return statuses;
         }
-    }
-
-    private static void assertLogWorkbook(Path excel, Path csv, Set<String> expectedSummary) throws IOException {
-        List<String> csvRows = Files.readAllLines(csv, StandardCharsets.UTF_8);
-        try (InputStream input = Files.newInputStream(excel); XSSFWorkbook workbook = new XSSFWorkbook(input)) {
-            Sheet details = workbook.getSheet("日志明细");
-            assertNotNull(details);
-            List<String> detailHeaders = Arrays.asList("Time", "Identifier", "File Name", "Source",
-                "Destination", "Status", "Reason");
-            assertEquals(detailHeaders, rowValues(details.getRow(0), detailHeaders.size()));
-            List<String> detailRows = new ArrayList<>();
-            for (Row row : details) {
-                assertEquals(detailHeaders.size(), row.getLastCellNum());
-                List<String> fields = new ArrayList<>();
-                for (String value : rowValues(row, detailHeaders.size())) {
-                    fields.add("\"" + value.replace("\"", "\"\"") + "\"");
-                }
-                detailRows.add(String.join(",", fields));
-            }
-            assertEquals(csvRows, detailRows);
-
-            Sheet summary = workbook.getSheet("分类汇总");
-            assertNotNull(summary);
-            assertEquals(Arrays.asList("年份", "业务类型", "成功分类数据行数"), rowValues(summary.getRow(0), 3));
-            assertEquals(expectedSummary.size() + 1, summary.getPhysicalNumberOfRows());
-            Set<String> summaryRows = new HashSet<>();
-            for (int i = 1; i <= summary.getLastRowNum(); i++) {
-                summaryRows.add(String.join("/", rowValues(summary.getRow(i), 3)));
-            }
-            assertEquals(expectedSummary, summaryRows);
-        }
-    }
-
-    private static List<String> rowValues(Row row, int count) {
-        DataFormatter formatter = new DataFormatter(Locale.ROOT);
-        List<String> values = new ArrayList<>(count);
-        for (int i = 0; i < count; i++) {
-            values.add(formatter.formatCellValue(row.getCell(i)));
-        }
-        return values;
     }
 
     private static Path write(Path path, String value) throws IOException {

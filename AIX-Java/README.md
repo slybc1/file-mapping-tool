@@ -1,4 +1,4 @@
-# 文件匹配与分类工具 · AIX Java 版 v1.4.0
+# 文件匹配与分类工具 · AIX Java 版 v1.3.1
 
 在 AIX 服务器的终端运行。部署包中的 `file-mapping-aix.jar` 已包含读取和写入 Excel 所需的 Apache POI 依赖。
 
@@ -22,7 +22,7 @@ sh run-file-mapping.sh --help
 
 ## 预检查和正式执行
 
-先用一份小样表和可替换的测试文件跑通流程。省略 `--apply` 即可进入只读预检查。程序扫描源目录，在终端列出预检查结果。这一步不移动附件，也不生成结果表或日志。
+先用一份小样表和可替换的测试文件跑通流程。省略 `--apply` 即可进入只读预检查。程序扫描源目录，在终端列出预检查结果。
 
 ```sh
 java -jar file-mapping-aix.jar \
@@ -31,7 +31,7 @@ java -jar file-mapping-aix.jar \
   --target /data/attachments/out
 ```
 
-确认预检查结果后，加入 `--apply`。这次运行会重新预检查，再执行归档，并生成结果表、CSV 日志和 Excel 日志。
+确认预检查结果后，加入 `--apply`。这次运行会重新预检查，再执行文件归档并生成结果表和日志。
 
 ```sh
 java -jar file-mapping-aix.jar \
@@ -65,20 +65,7 @@ java -jar file-mapping-aix.jar \
 
 ## 结果和退出码
 
-`--apply` 会在同一目录生成三份文件。以上面的测试路径为例：
-
-| 文件 | 内容 |
-| --- | --- |
-| `mapping-result.xlsx` | 结果工作簿。保留各工作表及单元格显示值，并在匹配工作表追加状态和原因。格式和公式保留在原始工作簿中。 |
-| `mapping-result_log.csv` | 原有的 CSV 操作日志。终端通过 `Log:` 显示路径。 |
-| `mapping-result_log.xlsx` | Excel 操作日志。终端通过 `Excel log:` 显示路径。 |
-
-Excel 日志包含两个工作表：
-
-- `日志明细` 提供与 CSV 日志相同的操作记录。
-- `分类汇总` 按年份和业务类型统计输入工作表中最终状态为 `Mapped` 的行数。比如 `2025 / WO` 有两行成功，哪怕两行写的是同一个附件，也计为 2。旧表中成功归档的行计入 `未分组`。
-
-省略 `--result` 时，结果文件默认命名为 `file-mapping-result-YYYYMMDD-HHMMSS-SSS.xlsx`，写到输入 Excel 旁。如果输入 Excel 位于源目录内，结果和日志会写到目标目录。
+`--apply` 会生成结果 Excel 与同目录的 `<结果文件名>_log.csv`。省略 `--result` 时，结果写到输入 Excel 旁。如果输入 Excel 位于源目录内，结果会写到目标目录。默认文件名是 `file-mapping-result-YYYYMMDD-HHMMSS-SSS.xlsx`。结果表保留工作表和单元格显示值，并在匹配工作表追加状态和原因。格式和公式保留在原始工作簿中。
 
 | 退出码 | 含义 |
 | --- | --- |
