@@ -1,3 +1,10 @@
+# v1.3.2
+
+- AIX 的 Java 和 Shell 两种方式在正式执行时自动生成独立的 `*_mapping_table.xlsx`。用户表只包含业务类型、业务编号、附件原名、服务器文件名、文件创建时间。内部结果工作簿与 CSV 日志另存。
+- 业务编号优先使用 `BUSINESS_NUMBER`。归档文件夹继续按原有的编号规则创建。对照表按输入顺序保留重复和未匹配的记录。
+- Shell 启动脚本支持 `check`、`preview`、`apply`，可通过 `mapping.conf` 设置 Java 和数据路径，并兼容原有参数。
+- 新增 [AIX Java JAR 指南](AIX-Java/JAR-Guide.md) 和 [AIX Shell Script 指南](AIX-Java/Shell-Guide.md)。
+
 # v1.3.1
 
 - AIX 版自动优先识别 `STORED_FILE_NAME`。显式指定 `--file-column` 时使用指定的列。

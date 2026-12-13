@@ -69,31 +69,36 @@ public final class FileMappingCli {
             out.println("       [--sheet NAME] [--file-column HEADER] [--id-column HEADER]");
             out.println("       [--result RESULT.xlsx] [--apply]");
             out.println("All nested source directories are scanned. File names are matched exactly.");
-            out.println("Default: preview only. Use --apply to move files and write the result workbook and log.");
+            out.println("Default: preview only. Use --apply to archive files and write the result, CSV log and mapping table.");
             return 0;
         }
         try {
             Config cfg = Config.parse(args);
-            Plan plan = new Plan();
-            WorkbookIO.read(cfg.excel, cfg.sheet, (number, cells) -> {
-                if (number == 1) {
-                    plan.columns = Columns.resolve(cells, cfg);
-                } else if (plan.columns != null) {
-                    plan.readRow(number, cells);
+            try (WorkbookIO.MappingTable table = cfg.apply ? new WorkbookIO.MappingTable() : null) {
+                Plan plan = new Plan();
+                WorkbookIO.read(cfg.excel, cfg.sheet, (number, cells) -> {
+                    if (number == 1) {
+                        plan.columns = Columns.resolve(cells, cfg);
+                    } else if (plan.columns != null) {
+                        plan.readRow(number, cells);
+                        if (table != null) {
+                            plan.columns.writeMappingRow(table, cells);
+                        }
+                    }
+                });
+                if (plan.columns == null) {
+                    throw new IOException("The worksheet must have headers in its first row.");
                 }
-            });
-            if (plan.columns == null) {
-                throw new IOException("The worksheet must have headers in its first row.");
+                plan.prepare();
+                out.println("Scanning " + cfg.source + " and its subdirectories...");
+                scan(cfg, plan);
+                printPreview(plan, out);
+                if (!cfg.apply) {
+                    out.println("Preview finished. No files were moved.");
+                    return 0;
+                }
+                return execute(cfg, plan, table, out, err);
             }
-            plan.prepare();
-            out.println("Scanning " + cfg.source + " and its subdirectories...");
-            scan(cfg, plan);
-            printPreview(plan, out);
-            if (!cfg.apply) {
-                out.println("Preview finished. No files were moved.");
-                return 0;
-            }
-            return execute(cfg, plan, out, err);
         } catch (UsageException ex) {
             err.println(ex.getMessage());
             err.println("Use --help to view the command options.");
@@ -148,12 +153,17 @@ public final class FileMappingCli {
         out.printf("Not found: %d rows. Invalid: %d rows. Conflicts: %d rows.%n", missing, invalid, conflicts);
     }
 
-    private static int execute(Config cfg, Plan plan, PrintStream out, PrintStream err) throws Exception {
-        Path log = cfg.result.resolveSibling(
-                cfg.result.getFileName().toString().replaceFirst("(?i)\\.xlsx$", "") + "_log.csv");
+    private static int execute(Config cfg, Plan plan, WorkbookIO.MappingTable table,
+                               PrintStream out, PrintStream err) throws Exception {
+        String stem = cfg.result.getFileName().toString().replaceFirst("(?i)\\.xlsx$", "");
+        Path log = cfg.result.resolveSibling(stem + "_log.csv");
+        Path mapping = cfg.result.resolveSibling(stem + "_mapping_table.xlsx");
         Files.createDirectories(cfg.result.getParent());
         if (Files.exists(cfg.result, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("Result workbook already exists: " + cfg.result);
+        }
+        if (Files.exists(mapping, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Mapping table already exists: " + mapping);
         }
         Path draft = Files.createTempFile(cfg.result.getParent(), ".file-mapping-", ".xlsx");
         boolean rowFailures;
@@ -161,6 +171,10 @@ public final class FileMappingCli {
             try (BufferedWriter writer = Files.newBufferedWriter(
                     log, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
                 csv(writer, "Time", "Identifier", "File Name", "Source", "Destination", "Status", "Reason");
+                // The table describes the input records, independent of delivery outcomes.
+                // Finish it before moving files so an export failure leaves sources in place.
+                table.save(mapping);
+                out.println("Mapping table: " + mapping);
                 for (Map.Entry<String, Match> entry : plan.files.entrySet()) {
                     String filename = entry.getKey();
                     Match match = entry.getValue();
@@ -456,12 +470,37 @@ public final class FileMappingCli {
         final int filename;
         final int date;
         final int type;
+        final int businessNumber;
+        final int storedName;
+        final int[] originalNames;
 
-        private Columns(int id, int filename, int date, int type) {
+        private Columns(List<String> headers, int id, int filename, int date, int type, int stored)
+                throws UsageException {
             this.id = id;
             this.filename = filename;
             this.date = date;
             this.type = type;
+            int business = exact(headers, "BUSINESS_NUMBER");
+            this.businessNumber = business >= 0 ? business : id;
+            this.storedName = stored >= 0 ? stored : filename;
+            this.originalNames = new int[] {
+                    exact(headers, "ORIGINAL_FILE_NAME"),
+                    exact(headers, "UPLOADED_FILE_NAME"),
+                    exact(headers, "DISPLAY_FILE_NAME"),
+                    exact(headers, "FILE_NAME")
+            };
+        }
+
+        void writeMappingRow(WorkbookIO.MappingTable table, List<String> cells) {
+            String original = "";
+            for (int column : originalNames) {
+                original = valueAt(cells, column);
+                if (!original.isEmpty()) {
+                    break;
+                }
+            }
+            table.append(valueAt(cells, type), valueAt(cells, businessNumber), original,
+                    valueAt(cells, storedName), valueAt(cells, date));
         }
 
         static Columns resolve(List<String> headers, Config config) throws UsageException {
@@ -472,13 +511,13 @@ public final class FileMappingCli {
             }
             int contextId = date >= 0 ? exact(headers, ID_HEADER) : -1;
             int id = contextId >= 0 ? contextId : choose(headers, config.idColumn, ID_HEADERS, "--id-column");
-            int storedName = config.fileColumn == null ? exact(headers, STORED_NAME_HEADER) : -1;
-            int filename = storedName >= 0
+            int storedName = exact(headers, STORED_NAME_HEADER);
+            int filename = config.fileColumn == null && storedName >= 0
                     ? storedName : choose(headers, config.fileColumn, FILE_HEADERS, "--file-column");
             if (id == filename || id == date || id == type || filename == date || filename == type) {
                 throw new UsageException("Identifier, file name, date and type must use distinct columns.");
             }
-            return new Columns(id, filename, date, type);
+            return new Columns(headers, id, filename, date, type, storedName);
         }
 
         private static int exact(List<String> headers, String desired) throws UsageException {

@@ -14,10 +14,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -124,6 +126,103 @@ public class FileMappingCliTest {
         assertEquals("alternate file", contents(folder.resolve("generic.csv")));
         assertFalse(Files.exists(generic));
         assertTrue(Files.isRegularFile(invalid));
+    }
+
+    @Test
+    public void exportsSelectedWorksheetAndChecksForAnExistingMappingTableBeforeMoving() throws IOException {
+        Path root = temp.getRoot().toPath();
+        Path source = temp.newFolder("source").toPath();
+        Path matched = write(source.resolve("incoming.csv"), "from selected matching column");
+        Path invalid = write(source.resolve("invalid.csv"), "invalid date");
+        Path excel = root.resolve("input.xlsx");
+        String timestamp = "2024-05-06-07.08.09.123456";
+        try (XSSFWorkbook input = new XSSFWorkbook(); OutputStream output = Files.newOutputStream(excel)) {
+            Sheet other = input.createSheet("Other");
+            addRow(other, 0, "GC_CTX_TYPE_CD", "BUSINESS_NUMBER", "STORED_FILE_NAME");
+            addRow(other, 1, "EXCLUDED", "999", "other.csv");
+            Sheet sheet = input.createSheet("Export");
+            addRow(sheet, 0, "CTX_ID", "Attachment", "FILE_CREATE_DATETIME", "DISPLAY_FILE_NAME",
+                "Internal Note", "GC_CTX_TYPE_CD", "UPLOADED_FILE_NAME", "BUSINESS_NUMBER",
+                "STORED_FILE_NAME", "ORIGINAL_FILE_NAME");
+            String[] mapped = {"ctx-17", "incoming.csv", timestamp, "display.csv", "unpublished note",
+                "WO", "upload.csv", "000123", "stored.csv", "original.csv"};
+            addRow(sheet, 1, mapped);
+            addRow(sheet, 2, mapped);
+            Row unmatched = addRow(sheet, 3, "ctx-18", "unmatched.csv", timestamp, "another-display.csv", "", "PM",
+                "upload-fallback.csv", "", "unmatched-stored.csv", "");
+            Cell numericNumber = unmatched.getCell(7);
+            CellStyle numberStyle = input.createCellStyle();
+            numberStyle.setDataFormat(input.createDataFormat().getFormat("00000"));
+            numericNumber.setCellStyle(numberStyle);
+            numericNumber.setCellValue(45);
+            sheet.createRow(4);
+            addRow(sheet, 5, "ctx-19", "invalid.csv", "invalid time", "display-fallback.csv", "", "EQ",
+                "", "601", "invalid-stored.csv", "");
+            addRow(sheet, 6, "ctx-20", "missing-fields.csv", "", "", "", "WO");
+            input.write(output);
+        }
+
+        Path target = root.resolve("target");
+        Path result = root.resolve("run.result.XLSX");
+        Path report = root.resolve("run.result_mapping_table.xlsx");
+        Path log = root.resolve("run.result_log.csv");
+        List<String> args = Arrays.asList("--excel", excel.toString(), "--source", source.toString(),
+            "--target", target.toString(), "--sheet", "Export", "--file-column", "Attachment",
+            "--result", result.toString());
+
+        assertExitCode(args, 0);
+        assertTrue(Files.isRegularFile(matched));
+        assertFalse(Files.exists(target));
+        assertFalse(Files.exists(result));
+        assertFalse(Files.exists(report));
+        assertFalse(Files.exists(log));
+
+        List<String> apply = new ArrayList<>(args);
+        apply.add("--apply");
+        write(report, "existing mapping table");
+        assertExitCode(apply, 1);
+        assertEquals("existing mapping table", contents(report));
+        assertTrue(Files.isRegularFile(matched));
+        assertFalse(Files.exists(target));
+        assertFalse(Files.exists(result));
+        assertFalse(Files.exists(log));
+
+        Files.delete(report);
+        assertExitCode(apply, 1);
+        assertEquals("from selected matching column", contents(target.resolve("2024/WO/ctx-17/incoming.csv")));
+        assertFalse(Files.exists(matched));
+        assertTrue(Files.isRegularFile(invalid));
+        assertTrue(Files.isRegularFile(result));
+        assertTrue(Files.isRegularFile(log));
+        List<String> mappedRow = Arrays.asList("WO", "000123", "original.csv", "stored.csv", timestamp);
+        assertEquals(Arrays.asList(
+            Arrays.asList("业务类型", "业务编号", "附件原名", "服务器文件名", "文件创建时间"),
+            mappedRow,
+            mappedRow,
+            Arrays.asList("PM", "00045", "upload-fallback.csv", "unmatched-stored.csv", timestamp),
+            Arrays.asList("EQ", "601", "display-fallback.csv", "invalid-stored.csv", "invalid time"),
+            Arrays.asList("WO", "", "", "", "")
+        ), mappingTableRows(report));
+    }
+
+    private static List<List<String>> mappingTableRows(Path report) throws IOException {
+        try (InputStream input = Files.newInputStream(report); XSSFWorkbook workbook = new XSSFWorkbook(input)) {
+            assertEquals(1, workbook.getNumberOfSheets());
+            Sheet sheet = workbook.getSheet("Mapping Table");
+            assertNotNull(sheet);
+            assertEquals(5, sheet.getRow(0).getLastCellNum());
+            DataFormatter formatter = new DataFormatter(Locale.ROOT);
+            List<List<String>> rows = new ArrayList<>();
+            for (Row row : sheet) {
+                assertTrue("extra columns in the mapping table", row.getLastCellNum() <= 5);
+                List<String> values = new ArrayList<>(5);
+                for (int column = 0; column < 5; column++) {
+                    values.add(formatter.formatCellValue(row.getCell(column)));
+                }
+                rows.add(values);
+            }
+            return rows;
+        }
     }
 
     private static void writeWorkbook(Path path) throws IOException {

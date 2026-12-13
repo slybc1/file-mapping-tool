@@ -1,5 +1,7 @@
 package com.filemapping.aix;
 
+import java.io.Closeable;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.math.BigDecimal;
@@ -17,10 +19,15 @@ import java.util.function.IntFunction;
 import org.apache.poi.openxml4j.opc.OPCPackage;
 import org.apache.poi.openxml4j.opc.PackageAccess;
 import org.apache.poi.ss.SpreadsheetVersion;
+import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.DateUtil;
+import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.ss.usermodel.Font;
+import org.apache.poi.ss.usermodel.IndexedColors;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.ss.util.CellReference;
 import org.apache.poi.util.XMLHelper;
 import org.apache.poi.xssf.eventusermodel.XSSFReader;
@@ -52,6 +59,73 @@ public final class WorkbookIO {
         try (OPCPackage workbook = open(input)) {
             WorkbookReader reader = new WorkbookReader(workbook);
             reader.readSelected(sheetName, consumer);
+        }
+    }
+
+    /** A fresh workbook keeps internal sheets, paths, statuses and workbook metadata out of the export. */
+    static final class MappingTable implements Closeable {
+        private static final String[] HEADERS = {
+                "业务类型", "业务编号", "附件原名", "服务器文件名", "文件创建时间"
+        };
+        private static final int[] WIDTHS = {23, 24, 50, 54, 34};
+
+        private final SXSSFWorkbook workbook = new SXSSFWorkbook(100);
+        private final Sheet sheet;
+        private int nextRow = 1;
+
+        MappingTable() throws IOException {
+            try {
+                workbook.setCompressTempFiles(true);
+                sheet = workbook.createSheet("Mapping Table");
+                sheet.createFreezePane(0, 1);
+                Font font = workbook.createFont();
+                font.setBold(true);
+                font.setColor(IndexedColors.WHITE.getIndex());
+                CellStyle headerStyle = workbook.createCellStyle();
+                headerStyle.setFont(font);
+                headerStyle.setFillForegroundColor(IndexedColors.DARK_BLUE.getIndex());
+                headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+                Row header = sheet.createRow(0);
+                header.setHeightInPoints(22);
+                for (int i = 0; i < HEADERS.length; i++) {
+                    setText(header, i, HEADERS[i]);
+                    header.getCell(i).setCellStyle(headerStyle);
+                    sheet.setColumnWidth(i, WIDTHS[i] * 256);
+                }
+            } catch (RuntimeException failure) {
+                workbook.close();
+                throw failure;
+            }
+        }
+
+        void append(String type, String number, String original, String stored, String created) {
+            if (type.isEmpty() && number.isEmpty() && original.isEmpty() && stored.isEmpty() && created.isEmpty()) {
+                return;
+            }
+            Row row = sheet.createRow(nextRow++);
+            setText(row, 0, type);
+            setText(row, 1, number);
+            setText(row, 2, original);
+            setText(row, 3, stored);
+            setText(row, 4, created);
+        }
+
+        void save(Path destination) throws IOException {
+            sheet.setAutoFilter(new CellRangeAddress(0, nextRow - 1, 0, HEADERS.length - 1));
+            Path draft = Files.createTempFile(destination.getParent(), ".mapping-table-", ".xlsx");
+            try {
+                try (OutputStream output = Files.newOutputStream(draft)) {
+                    workbook.write(output);
+                }
+                Files.move(draft, destination);
+            } finally {
+                Files.deleteIfExists(draft);
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            workbook.close();
         }
     }
 

@@ -1,21 +1,24 @@
 # 文件匹配与分类工具
 
-文件匹配与分类工具提供 Windows 图形界面和 AIX Java 命令行版。
+文件匹配与分类工具提供 Windows 图形界面和 AIX 命令行工具。AIX 支持直接运行 Java JAR，也可以通过 Shell 脚本启动。
 
-## AIX Java 版（v1.3.1）
+## AIX 版 v1.3.2
 
-AIX 版需要 Java 8 或更高版本。它会递归扫描源目录的所有子目录，按完整文件名精确匹配，并依据 Excel 中的年份、业务类型和编号归档。默认执行预检查，加入 `--apply` 后才移动文件。
+AIX 上两种方式共用 Java 8 兼容的归档引擎，选择一种运行即可。预检查只读，正式执行时才会移动附件。程序递归扫描子目录，严格区分文件名大小写，并按年份、业务类型和编号归档。
 
-- [下载 AIX Java 运行包](https://github.com/slybc1/file-mapping-tool/releases/download/v1.3.1/FileMappingTool-v1.3.1-AIX-Java.zip)
-- [下载可直接上传到 AIX 的 JAR](https://github.com/slybc1/file-mapping-tool/releases/download/v1.3.1/file-mapping-aix-v1.3.1.jar)
-- [AIX 运行说明和命令示例](AIX-Java/README.md)
+| 运行方式 | 适用场景 | 下载 | 详细说明 |
+| --- | --- | --- | --- |
+| Java JAR | 每次在命令中指定路径，或已有 Java 作业 | [单独下载 JAR](https://github.com/slybc1/file-mapping-tool/releases/download/v1.3.2/file-mapping-aix-v1.3.2.jar) 或 [Java ZIP](https://github.com/slybc1/file-mapping-tool/releases/download/v1.3.2/FileMappingTool-v1.3.2-AIX-Java.zip) | [JAR 部署与执行](AIX-Java/JAR-Guide.md) |
+| Shell Script | 在配置文件中保存路径，日常执行短命令 | [Shell ZIP（含 JAR）](https://github.com/slybc1/file-mapping-tool/releases/download/v1.3.2/FileMappingTool-v1.3.2-AIX-Shell.zip) | [Shell 配置与执行](AIX-Java/Shell-Guide.md) |
+
+**给业务用户的附件对照表** 为 `*_mapping_table.xlsx`，仅含业务类型、业务编号、附件原名、服务器文件名和文件创建时间。结果 Excel 和 CSV 操作日志供内部核对。详见 [AIX 输入字段、示例和结果说明](AIX-Java/README.md)。
 
 ## Windows 文件包（v1.2.0）
 
 - [Windows Python 运行包](https://github.com/slybc1/file-mapping-tool/releases/download/v1.2.0/FileMappingTool-v1.2.0-Python.zip)解压后先运行 `setup_source.bat`，之后运行 `run_source.bat`。安装、离线部署和故障排查见 [Python 运行说明](SOURCE_EDITION.md)。
 - [Windows EXE 运行包](https://github.com/slybc1/file-mapping-tool/releases/download/v1.2.0/FileMappingTool-v1.2.0-Windows.zip)解压后可运行 `FileMappingTool.exe`。
 
-## 程序用途
+## Windows 版使用流程
 
 程序读取 Excel 第一行的列标题，由用户自由选择：
 
