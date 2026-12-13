@@ -4,7 +4,7 @@
 
 ## 1. 下载并摆放文件
 
-下载 [v1.3.2 AIX Shell 部署包](https://github.com/slybc1/file-mapping-tool/releases/download/v1.3.2/FileMappingTool-v1.3.2-AIX-Shell.zip)。解压后，将 `run-file-mapping.sh`、`file-mapping-aix.jar` 和 `mapping.conf` 放到 AIX 的同一个目录。可以先在本机解压，再用 SFTP 上传。传输时保留 JAR 的二进制内容和脚本的 Unix LF 换行。
+下载 [v1.3.2 AIX Shell 部署包](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Java/downloads/v1.3.2/FileMappingTool-v1.3.2-AIX-Shell.zip)。解压后，将 `run-file-mapping.sh`、`file-mapping-aix.jar` 和 `mapping.conf` 放到 AIX 的同一个目录。可以先在本机解压，再用 SFTP 上传。传输时保留 JAR 的二进制内容和脚本的 Unix LF 换行。
 
 下面以 `/data/file-mapping/test` 作为脚本目录。请自行放入 `map.xlsx` 和用于测试的附件。`test2` 是 `test1` 的子目录，脚本会一起扫描。`testresult` 是归档目录，可以提前建好。
 

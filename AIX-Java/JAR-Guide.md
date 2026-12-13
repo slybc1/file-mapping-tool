@@ -4,8 +4,8 @@
 
 ## 1. 下载并放入测试目录
 
-- 下载 JAR 后，将本地文件名改为 `file-mapping-aix.jar`。[下载 v1.3.2 JAR](https://github.com/slybc1/file-mapping-tool/releases/download/v1.3.2/file-mapping-aix-v1.3.2.jar)
-- 也可以下载 ZIP，解压后取出同名 JAR。[下载 v1.3.2 AIX Java 运行包](https://github.com/slybc1/file-mapping-tool/releases/download/v1.3.2/FileMappingTool-v1.3.2-AIX-Java.zip)
+- 下载 JAR 后，将本地文件名改为 `file-mapping-aix.jar`。[下载 v1.3.2 JAR](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Java/downloads/v1.3.2/file-mapping-aix-v1.3.2.jar)
+- 也可以下载 ZIP，解压后取出同名 JAR。[下载 v1.3.2 AIX Java 运行包](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Java/downloads/v1.3.2/FileMappingTool-v1.3.2-AIX-Java.zip)
 
 以 `/data/file-mapping` 为例。将 JAR 和测试表 `map.xlsx` 上传到 `test`，把可移动的测试附件放进 `test1` 和它的子目录 `test2`。归档文件会放在同级的 `testresult` 中。JAR 和 Excel 请用二进制方式传输。
 

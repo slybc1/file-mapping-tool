@@ -8,8 +8,8 @@ AIX 上两种方式共用 Java 8 兼容的归档引擎，选择一种运行即�
 
 | 运行方式 | 适用场景 | 下载 | 详细说明 |
 | --- | --- | --- | --- |
-| Java JAR | 每次在命令中指定路径，或已有 Java 作业 | [单独下载 JAR](https://github.com/slybc1/file-mapping-tool/releases/download/v1.3.2/file-mapping-aix-v1.3.2.jar) 或 [Java ZIP](https://github.com/slybc1/file-mapping-tool/releases/download/v1.3.2/FileMappingTool-v1.3.2-AIX-Java.zip) | [JAR 部署与执行](AIX-Java/JAR-Guide.md) |
-| Shell Script | 在配置文件中保存路径，日常执行短命令 | [Shell ZIP（含 JAR）](https://github.com/slybc1/file-mapping-tool/releases/download/v1.3.2/FileMappingTool-v1.3.2-AIX-Shell.zip) | [Shell 配置与执行](AIX-Java/Shell-Guide.md) |
+| Java JAR | 每次在命令中指定路径，或已有 Java 作业 | [单独下载 JAR](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Java/downloads/v1.3.2/file-mapping-aix-v1.3.2.jar) 或 [Java ZIP](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Java/downloads/v1.3.2/FileMappingTool-v1.3.2-AIX-Java.zip) | [JAR 部署与执行](AIX-Java/JAR-Guide.md) |
+| Shell Script | 在配置文件中保存路径，日常执行短命令 | [Shell ZIP（含 JAR）](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Java/downloads/v1.3.2/FileMappingTool-v1.3.2-AIX-Shell.zip) | [Shell 配置与执行](AIX-Java/Shell-Guide.md) |
 
 **给业务用户的附件对照表** 为 `*_mapping_table.xlsx`，仅含业务类型、业务编号、附件原名、服务器文件名和文件创建时间。结果 Excel 和 CSV 操作日志供内部核对。详见 [AIX 输入字段、示例和结果说明](AIX-Java/README.md)。
 

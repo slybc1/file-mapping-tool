@@ -6,7 +6,7 @@
 | --- | --- |
 | 直接运行 JAR，在每条命令中指定路径 | [Java JAR 详细指南](JAR-Guide.md) |
 | 把常用路径写入配置文件，用短命令执行 | [Shell Script 详细指南](Shell-Guide.md) |
-| 下载程序、对照版本号 | [v1.3.2 发布页](https://github.com/slybc1/file-mapping-tool/releases/tag/v1.3.2) |
+| 下载程序、对照版本号 | [v1.3.2 下载目录](https://github.com/slybc1/file-mapping-tool/tree/main/AIX-Java/downloads/v1.3.2) |
 
 先运行只读预检查，再核对匹配数、未找到数、无效行和冲突行。Java 的 `--apply` 和 Shell 的 `apply` 都会重新扫描并移动已匹配的附件。运行账号要能读输入、写目标和报表，并能删除已归档的源文件。目标目录和报表目录放在源目录之外。
 
