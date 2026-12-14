@@ -1,3 +1,9 @@
+# AIX 独立 Shell 版
+
+- 新增 [独立脚本及中文使用指南](AIX-Shell-Standalone/README.md)。脚本通过系统命令完成匹配、预检查、归档和报表生成，无需 Java 或 JAR。
+- 支持 UTF-8 CSV 输入和输出。服务器具备 `unzip` 和 `zip` 时也可读写 Excel 工作簿。
+- 保留 Java v1.3.2、配套的 Shell 启动器及原有下载地址。
+
 # v1.3.2
 
 - AIX 的 Java 和 Shell 两种方式在正式执行时自动生成独立的 `*_mapping_table.xlsx`。用户表只包含业务类型、业务编号、附件原名、服务器文件名、文件创建时间。内部结果工作簿与 CSV 日志另存。

@@ -1,17 +1,20 @@
 # 文件匹配与分类工具
 
-文件匹配与分类工具提供 Windows 图形界面和 AIX 命令行工具。AIX 支持直接运行 Java JAR，也可以通过 Shell 脚本启动。
+文件匹配与分类工具提供 Windows 图形界面和 AIX 命令行工具。AIX 可选择独立 Shell 版或 Java 版。
 
-## AIX 版 v1.3.2
+## AIX 下载与使用说明
 
-AIX 上两种方式共用 Java 8 兼容的归档引擎，选择一种运行即可。预检查只读，正式执行时才会移动附件。程序递归扫描子目录，严格区分文件名大小写，并按年份、业务类型和编号归档。
+**同一批附件只选一种方式执行。** 先做只读预检查，核对匹配数量和目标路径后再移动文件。各版本都会递归搜索子目录，严格区分文件名大小写，并根据输入表中的年份、业务类型和编号归档。
 
 | 运行方式 | 适用场景 | 下载 | 详细说明 |
 | --- | --- | --- | --- |
-| Java JAR | 每次在命令中指定路径，或已有 Java 作业 | [单独下载 JAR](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Java/downloads/v1.3.2/file-mapping-aix-v1.3.2.jar) 或 [Java ZIP](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Java/downloads/v1.3.2/FileMappingTool-v1.3.2-AIX-Java.zip) | [JAR 部署与执行](AIX-Java/JAR-Guide.md) |
-| Shell Script | 在配置文件中保存路径，日常执行短命令 | [Shell ZIP（含 JAR）](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Java/downloads/v1.3.2/FileMappingTool-v1.3.2-AIX-Shell.zip) | [Shell 配置与执行](AIX-Java/Shell-Guide.md) |
+| **独立 Shell** | 用 `file-mapping.sh` 处理 CSV 或 Excel，无需 Java、JAR 或 Python | [独立 Shell ZIP（含中文说明）](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/FileMappingTool-AIX-Shell-Standalone.zip) | [独立 Shell 使用指南](AIX-Shell-Standalone/README.md) |
+| Java JAR v1.3.2 | 每次在命令中指定路径，或已有 Java 作业 | [单独下载 JAR](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Java/downloads/v1.3.2/file-mapping-aix-v1.3.2.jar) 或 [Java ZIP](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Java/downloads/v1.3.2/FileMappingTool-v1.3.2-AIX-Java.zip) | [JAR 部署与执行](AIX-Java/JAR-Guide.md) |
+| Java 版 Shell 启动器 v1.3.2 | 用 `run-file-mapping.sh` 启动 JAR，沿用 Java 配置 | [Shell ZIP（含 JAR）](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Java/downloads/v1.3.2/FileMappingTool-v1.3.2-AIX-Shell.zip) | [Shell 配置与执行](AIX-Java/Shell-Guide.md) |
 
-**给业务用户的附件对照表** 为 `*_mapping_table.xlsx`，仅含业务类型、业务编号、附件原名、服务器文件名和文件创建时间。结果 Excel 和 CSV 操作日志供内部核对。详见 [AIX 输入字段、示例和结果说明](AIX-Java/README.md)。
+独立 Shell 版可直接处理 UTF-8 CSV。读取 `.xlsx` 需要 `unzip`，写出 `.xlsx` 需要 `zip`。先运行 `sh file-mapping.sh check` 检查环境。
+
+**业务用户只需领取附件对照表** `*_mapping_table.xlsx` 或 `*_mapping_table.csv`，其中包含业务类型、业务编号、附件原名、服务器文件名和文件创建时间。内部结果表和 CSV 操作日志用于核对归档状态。另见 [Java 版输入字段、示例和结果说明](AIX-Java/README.md)。
 
 ## Windows 文件包（v1.2.0）
 
@@ -140,7 +143,7 @@ dist\FileMappingTool.exe
 
 ## 注意事项
 
-- 当前仅支持 `.xlsx`。
+- Windows 版仅支持 `.xlsx`。
 - 第一行必须是标题行。
 - “创建文件夹依据列”和“文件名所在列”不能选择同一列。
 - 分类结果文件夹不能与待匹配文件夹相同，也不能放在待匹配文件夹内部。

@@ -1,0 +1,1315 @@
+#!/bin/sh
+# File Mapping Tool for AIX. Run with sh. All mapping logic is in this file.
+umask 077
+LC_ALL=C
+export LC_ALL
+unset CDPATH ZIP ZIPOPT UNZIP UNZIPOPT
+# AIX Toolbox commands, when installed, may not be on the login PATH.
+PATH=$PATH:/opt/freeware/bin
+export PATH
+tab=$(printf '\t')
+cr=$(printf '\r')
+nl='
+'
+usage() {
+    cat <<'HELP'
+Usage: sh file-mapping.sh [check | preview | apply] [options]
+  check     List the available tools and default paths.
+  preview   Count matches without moving attachments or writing reports.
+  apply     Scan again, archive matching attachments and create reports.
+  --excel FILE          map.xlsx, or map.csv if map.xlsx is absent
+  --source DIR          ../test1, including subdirectories
+  --target DIR          ../testresult, outside source
+  --result FILE         new .xlsx or .csv path outside source
+  --sheet NAME          XLSX only, first worksheet by default
+  --file-column COLUMN  server filename header or Excel letter, e.g. R
+  --id-column COLUMN    identifier header or letter if CTX_ID is absent
+Defaults and optional mapping.conf settings are relative to the script.
+Command-line paths are relative to the current directory.
+XLSX input needs unzip. XLSX output needs zip. CSV uses standard commands.
+HELP
+}
+
+die() {
+    printf '%s\n' "$2" >&2
+    exit "$1"
+}
+
+has() { command -v "$1" >/dev/null 2>&1; }
+exists() { [ -e "$1" ] || [ -L "$1" ]; }
+check_path() {
+    case $1 in
+        ''|*"$tab"*|*"$cr"*|*"$nl"*) die 2 'Use nonempty paths without tabs or line breaks.' ;;
+    esac
+}
+
+# Reject control characters before command substitution can strip a trailing
+# newline from a physical path reached through a directory link.
+physical_dir() (
+    cd -P "$1" || exit 1
+    directory=$(pwd -P && printf '.') || exit 1
+    directory=${directory%.}
+    directory=${directory%"$nl"}
+    check_path "$directory"
+    printf '%s\n' "$directory"
+)
+
+# Resolve existing ancestors physically, even if the last directories are new.
+future_dir() (
+    path=$1
+    suffix=
+    while [ ! -d "$path" ]; do
+        exists "$path" && exit 1
+        leaf=${path##*/}
+        case $leaf in
+            ..) exit 1 ;;
+            ''|.) ;;
+            *) suffix=/$leaf$suffix ;;
+        esac
+        path=${path%/*}
+        [ -n "$path" ] || path=/
+    done
+    base=$(physical_dir "$path") || exit 1
+    if [ "$base" = / ] && [ -n "$suffix" ]; then base=; fi
+    printf '%s\n' "$base$suffix"
+)
+
+check_path "$0"
+script_dir=$(physical_dir "$(dirname "$0")") || exit 1
+script_path=$script_dir/${0##*/}
+here=$(physical_dir .) || exit 1
+mode=preview
+case ${1-} in
+    help|-h|--help) usage; exit 0 ;;
+    check|preview|apply) mode=$1; shift ;;
+    ''|--*) ;;
+    *) die 2 'Unknown command. Run sh file-mapping.sh --help.' ;;
+esac
+excel=map.xlsx
+if [ ! -f "$script_dir/map.xlsx" ] && [ -f "$script_dir/map.csv" ]; then excel=map.csv; fi
+source_dir=../test1
+target=../testresult
+sheet=
+file_column=
+id_column=
+result=
+config=$script_dir/mapping.conf
+if [ -f "$config" ]; then
+    [ -r "$config" ] || die 1 "Cannot read $config"
+    while IFS= read -r setting || [ -n "$setting" ]; do
+        setting=${setting%"$cr"}
+        case $setting in
+            ''|'#'*|JAVA_CMD=*) ;;
+            EXCEL=*) excel=${setting#*=} ;;
+            SOURCE=*) source_dir=${setting#*=} ;;
+            TARGET=*) target=${setting#*=} ;;
+            *) die 2 "Unrecognized setting in $config. Use EXCEL, SOURCE and TARGET." ;;
+        esac
+    done < "$config" || die 1 "Cannot read $config"
+fi
+for path in "$excel" "$source_dir" "$target"; do check_path "$path"; done
+case $excel in /*) ;; *) excel=$script_dir/$excel ;; esac
+case $source_dir in /*) ;; *) source_dir=$script_dir/$source_dir ;; esac
+case $target in /*) ;; *) target=$script_dir/$target ;; esac
+seen=' '
+while [ "$#" -gt 0 ]; do
+    case $1 in
+        --help|-h) usage; exit 0 ;;
+        --excel|--source|--target|--result|--sheet|--id-column|--file-column) ;;
+        *) die 2 "Unexpected option $1. Use preview or apply as the command." ;;
+    esac
+    case $seen in *" $1 "*) die 2 "Repeated option: $1" ;; esac
+    seen="$seen$1 "
+    case ${2-} in ''|--*) die 2 "Missing value for $1" ;; esac
+    check_path "$2"
+    case $2 in /*) path=$2 ;; *) path=$here/$2 ;; esac
+    case $1 in
+        --excel) excel=$path ;;
+        --source) source_dir=$path ;;
+        --target) target=$path ;;
+        --result) result=$path ;;
+        --sheet) sheet=$2 ;;
+        --file-column) file_column=$2 ;;
+        --id-column) id_column=$2 ;;
+    esac
+    shift 2
+done
+
+for tool in awk find sort mkdir rmdir dirname ln cat cmp date rm mv sh; do
+    has "$tool" || die 1 "Missing command: $tool"
+done
+if [ "$mode" = check ]; then
+    printf 'Shell and basic commands: OK\nExcel/CSV: %s\nSource: %s\nTarget: %s\n' "$excel" "$source_dir" "$target"
+    for tool in unzip zip; do
+        if has "$tool"; then printf '%s: OK\n' "$tool"
+        else printf '%s: missing (CSV mode available)\n' "$tool"; fi
+    done
+    printf '%s\n' 'Run preview to validate the input and scan the source.'
+    exit 0
+fi
+case $excel in
+    *.[xX][lL][sS][xX]) input_format=xlsx
+        has unzip || die 1 'XLSX input requires unzip. Export the worksheet as UTF-8 CSV and use --excel map.csv.' ;;
+    *.[cC][sS][vV]) input_format=csv
+        [ -z "$sheet" ] || die 2 'A CSV has no worksheets. Remove --sheet.' ;;
+    *) die 2 'Input must be .xlsx or UTF-8 .csv.' ;;
+esac
+[ -f "$excel" ] && [ -r "$excel" ] && [ ! -L "$excel" ] || die 1 "Missing, unreadable or linked workbook: $excel"
+excel_dir=$(physical_dir "$(dirname "$excel")") || exit 1
+excel=$excel_dir/${excel##*/}
+source_dir=$(physical_dir "$source_dir") || die 1 'Cannot open source directory.'
+target=$(future_dir "$target") || die 1 'Invalid target directory.'
+[ "$source_dir" != / ] || die 2 'Choose a specific source directory.'
+[ "$target" != / ] || die 2 'Choose a specific target directory.'
+case $target/ in "$source_dir/"*) die 2 'Target must be outside the source directory.' ;; esac
+if [ -z "$result" ]; then
+    report_dir=$excel_dir
+    case $excel in "$source_dir"/*) report_dir=$target ;; esac
+    output_format=$input_format
+    if [ "$output_format" = xlsx ] && ! has zip; then
+        output_format=csv
+        printf '%s\n' 'zip is unavailable. Reports will be UTF-8 CSV.' >&2
+    fi
+    result=$report_dir/file-mapping-result-$(date '+%Y%m%d-%H%M%S')-$$.$output_format
+else
+    report_dir=$(future_dir "$(dirname "$result")") || die 2 'Invalid result directory.'
+    result=$report_dir/${result##*/}
+fi
+case $result in
+    *.[cC][sS][vV]) output_format=csv ;;
+    *.[xX][lL][sS][xX]) output_format=xlsx
+        has zip || die 1 'XLSX output requires zip. Specify --result batch01.csv for CSV output.' ;;
+    *) die 2 'Result must end in .csv or .xlsx.' ;;
+esac
+case $result in "$source_dir"/*) die 2 'Result files must be outside the source directory.' ;; esac
+stem=${result%.*}
+mapping=${stem}_mapping_table.$output_format
+log=${stem}_log.csv
+for path in "$result" "$mapping" "$log"; do
+    [ "$path" != "$excel" ] || die 2 'Report path conflicts with the input.'
+    if [ "$mode" = apply ] && exists "$path"; then die 1 "Output already exists: $path"; fi
+done
+printf 'Mode: %s\nInput: %s\nSource: %s\nTarget: %s\nResult: %s\n' "$mode" "$excel" "$source_dir" "$target" "$result"
+
+tmp_root=$(physical_dir "${TMPDIR:-/tmp}") || die 1 'Cannot open temporary directory.'
+case $tmp_root/ in "$source_dir/"*) die 2 'Choose a TMPDIR outside the source directory.' ;; esac
+tmp=$tmp_root/file-mapping.$$
+mkdir "$tmp" || die 1 'Cannot create private temporary directory. Check TMPDIR and free space.'
+lock=
+stage=
+cleanup() {
+    if [ -n "$lock" ]; then rmdir "$lock" 2>/dev/null || :; fi
+    if [ -n "$stage" ]; then rm -rf "$stage"; fi
+    rm -rf "$tmp"
+}
+trap cleanup 0
+trap 'exit 1' HUP INT TERM
+TMPDIR=$tmp
+export TMPDIR
+if [ "$mode" = apply ]; then
+    mkdir "$source_dir/.file-mapping.lock" 2>/dev/null ||
+        die 1 'Source is not writable or an archive job is already running (.file-mapping.lock).'
+    lock=$source_dir/.file-mapping.lock
+fi
+
+# Read the chosen worksheet as CSV with Info-ZIP unzip and POSIX awk.
+# This fragment expects absolute $excel, optional $sheet, and private $tmp.
+xlsx_to_csv() (
+    command -v unzip >/dev/null 2>&1 || {
+        printf '%s\n' 'Reading .xlsx requires unzip. A CSV export can be used instead.' >&2
+        exit 1
+    }
+
+    xlsx_extract() {
+        if ! unzip -p "$excel" "$1" > "$2" || [ ! -s "$2" ]; then
+            printf 'Cannot read XLSX archive member %s.\n' "$1" >&2
+            return 1
+        fi
+    }
+
+    xlsx_parse() {
+        : > "$tmp/xlsx-error" || return 1
+        if LC_ALL=C XLSX_SHEET_NAME=${sheet:-} XLSX_BASE=${xlsx_book:-} \
+            XLSX_SHEET_ID=${xlsx_sid:-} XLSX_EPOCH=${xlsx_epoch:-0} XLSX_TMP=$tmp \
+            awk -v mode="$1" '
+            BEGIN { RS = FS = "<"; csv_separator = ","; apostrophe = sprintf("%c", 39) }
+
+            function fail(message) {
+                error_file = ENVIRON["XLSX_TMP"] "/xlsx-error"
+                print "Cannot read XLSX: " message > error_file
+                close(error_file)
+                failed = 1
+                exit 1
+            }
+
+            function local_name(name) { sub(/^.*:/, "", name); return name }
+
+            function utf8(code) {
+                if (code < 1 || code > 1114111 || (code >= 55296 && code <= 57343) || code == 65534 || code == 65535)
+                    fail("invalid Unicode character")
+                if (code < 128) return sprintf("%c", code)
+                if (code < 2048) return sprintf("%c%c", 192 + int(code / 64), 128 + code % 64)
+                if (code < 65536) return sprintf("%c%c%c", 224 + int(code / 4096), 128 + int(code / 64) % 64, 128 + code % 64)
+                return sprintf("%c%c%c%c", 240 + int(code / 262144), 128 + int(code / 4096) % 64, 128 + int(code / 64) % 64, 128 + code % 64)
+            }
+
+            function hex_number(digits, i, n, digit) {
+                digits = tolower(digits)
+                for (i = 1; i <= length(digits); i++) {
+                    digit = index("0123456789abcdef", substr(digits, i, 1)) - 1
+                    if (digit < 0) fail("invalid hexadecimal escape")
+                    n = 16 * n + digit
+                }
+                return n
+            }
+
+            function entities(value, at, last, entity, result, code) {
+                while ((at = index(value, "&")) != 0) {
+                    result = result substr(value, 1, at - 1)
+                    value = substr(value, at + 1)
+                    last = index(value, ";")
+                    if (!last) fail("unterminated XML entity")
+                    entity = substr(value, 1, last - 1)
+                    value = substr(value, last + 1)
+                    if (entity == "amp") result = result "&"
+                    else if (entity == "lt") result = result "<"
+                    else if (entity == "gt") result = result ">"
+                    else if (entity == "quot") result = result "\""
+                    else if (entity == "apos") result = result apostrophe
+                    else if (entity ~ /^#[0-9]+$/ || entity ~ /^#x[0-9A-Fa-f]+$/) {
+                        code = substr(entity, 2, 1) == "x" ? hex_number(substr(entity, 3)) : substr(entity, 2) + 0
+                        if (code < 32 && code != 9 && code != 10 && code != 13) fail("invalid XML character")
+                        result = result utf8(code)
+                    } else fail("unsupported XML entity")
+                }
+                return result value
+            }
+
+            function excel_escapes(value, code, low, result) {
+                while (match(value, /_x[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]_/)) {
+                    result = result substr(value, 1, RSTART - 1)
+                    code = hex_number(substr(value, RSTART + 2, 4))
+                    value = substr(value, RSTART + 7)
+                    if (code >= 55296 && code <= 56319 && value ~ /^_x[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]_/) {
+                        low = hex_number(substr(value, 3, 4))
+                        if (low >= 56320 && low <= 57343) {
+                            code = 65536 + (code - 55296) * 1024 + low - 56320
+                            value = substr(value, 8)
+                        }
+                    }
+                    result = result utf8(code)
+                }
+                return result value
+            }
+
+            function attributes(input, key, quote, stop, k) {
+                for (k in attr) delete attr[k]
+                while (input != "") {
+                    sub(/^[[:space:]]+/, "", input)
+                    if (input == "") break
+                    if (!match(input, /^[A-Za-z_][A-Za-z0-9_.:-]*/)) fail("invalid XML attribute name")
+                    key = substr(input, 1, RLENGTH)
+                    input = substr(input, RLENGTH + 1)
+                    if (!sub(/^[[:space:]]*=[[:space:]]*/, "", input) || key in attr) fail("invalid XML attribute")
+                    quote = substr(input, 1, 1)
+                    if (quote != "\"" && quote != apostrophe) fail("unquoted XML attribute")
+                    input = substr(input, 2)
+                    stop = index(input, quote)
+                    if (!stop) fail("unterminated XML attribute")
+                    attr[key] = entities(substr(input, 1, stop - 1))
+                    input = substr(input, stop + 1)
+                }
+            }
+
+            function member_path(target, base, part, components, normalized, count, top, i, result) {
+                if (target !~ /^[A-Za-z0-9._ /-]+$/ || target ~ /\/$/) fail("unsupported archive member path")
+                if (substr(target, 1, 1) == "/") sub(/^\//, "", target)
+                else { sub(/[^/]*$/, "", base); target = base target }
+                count = split(target, components, "/")
+                for (i = 1; i <= count; i++) {
+                    part = components[i]
+                    if (part == "" || part == ".") continue
+                    if (part == "..") {
+                        if (top < 1) fail("archive member outside package")
+                        top--
+                    } else normalized[++top] = part
+                }
+                for (i = 1; i <= top; i++) result = result (i == 1 ? "" : "/") normalized[i]
+                if (result == "" || result ~ /^-/) fail("invalid archive member path")
+                return result
+            }
+
+            function relation(kind, target) {
+                kind = attr["Type"]
+                if (role == "package" && kind ~ /\/officeDocument$/) {
+                    if (book != "" || attr["TargetMode"] == "External") fail("invalid workbook relationship")
+                    book = member_path(attr["Target"], "")
+                } else if (role == "parts" && attr["Id"] == ENVIRON["XLSX_SHEET_ID"]) {
+                    if (worksheet != "" || kind !~ /\/worksheet$/ || attr["TargetMode"] == "External") fail("selected entry is not a worksheet")
+                    worksheet = member_path(attr["Target"], ENVIRON["XLSX_BASE"])
+                } else if (role == "parts" && kind ~ /\/(sharedStrings|styles)$/) {
+                    if (attr["TargetMode"] == "External") fail("invalid worksheet support relationship")
+                    target = member_path(attr["Target"], ENVIRON["XLSX_BASE"])
+                    if (kind ~ /\/sharedStrings$/) {
+                        if (strings_member != "") fail("duplicate shared strings relationship")
+                        strings_member = target
+                    } else {
+                        if (styles_member != "") fail("duplicate styles relationship")
+                        styles_member = target
+                    }
+                }
+            }
+
+            function date_style(format_id, code) {
+                if (format_id >= 14 && format_id <= 17 || format_id == 22 || format_id >= 27 && format_id <= 31 || format_id >= 34 && format_id <= 36 || format_id >= 50 && format_id <= 58) return 1
+                code = tolower(number_formats[format_id])
+                gsub(/"[^"]*"|\\.|\[[^]]*\]/, "", code)
+                return code ~ /[yd]/
+            }
+
+            function excel_date(value, days, millis, z, era, doe, yoe, year, doy, mp, day, month, time) {
+                days = int(value + 0)
+                if (value + 0 < 0 || value + 0 >= 2958466 || ENVIRON["XLSX_EPOCH"] != "1" && (days == 0 || days == 60)) return value
+                millis = int((value - days) * 86400000 + 0.5)
+                if (millis >= 86400000) millis = 86399999
+                z = days - (ENVIRON["XLSX_EPOCH"] == "1" ? 24107 : (days > 60 ? 25569 : 25568)) + 719468
+                era = int(z / 146097)
+                doe = z - era * 146097
+                yoe = int((doe - int(doe / 1460) + int(doe / 36524) - int(doe / 146096)) / 365)
+                year = yoe + era * 400
+                doy = doe - (365 * yoe + int(yoe / 4) - int(yoe / 100))
+                mp = int((5 * doy + 2) / 153)
+                day = doy - int((153 * mp + 2) / 5) + 1
+                month = mp + (mp < 10 ? 3 : -9)
+                year += (month <= 2)
+                if (year > 9999) return value
+                time = sprintf("%04d-%02d-%02d %02d:%02d:%02d", year, month, day, int(millis / 3600000), int(millis / 60000) % 60, int(millis / 1000) % 60)
+                return millis % 1000 ? time sprintf(".%03d", millis % 1000) : time
+            }
+
+            function cell_position(reference, letters, row, i, pos, digit) {
+                if (reference !~ /^[A-Z]+[1-9][0-9]*$/) fail("invalid worksheet cell address")
+                letters = reference
+                sub(/[0-9]+$/, "", letters)
+                row = substr(reference, length(letters) + 1) + 0
+                if (row != current_row) fail("cell address and row number disagree")
+                for (i = 1; i <= length(letters); i++) {
+                    digit = index("ABCDEFGHIJKLMNOPQRSTUVWXYZ", substr(letters, i, 1))
+                    pos = pos * 26 + digit
+                }
+                return pos
+            }
+
+            function row_started(address, i) {
+                if (address != "" && address !~ /^[1-9][0-9]*$/) fail("invalid worksheet row number")
+                current_row = address == "" ? last_row + 1 : address + 0
+                if (current_row > 1048576 || current_row <= last_row) fail("worksheet rows out of order or out of range")
+                for (i in cells) delete cells[i]
+                column = 0
+            }
+
+            function row_ended(i, field) {
+                if (last_row == 0 && current_row != 1) fail("worksheet must start with a header row")
+                for (i = last_row + 1; i < current_row; i++) print "\"\""
+                for (i = 1; i <= column; i++) {
+                    field = cells[i]
+                    gsub(/"/, "\"\"", field)
+                    printf "%s\"%s\"", i == 1 ? "" : csv_separator, field
+                }
+                if (!column) printf "\"\""
+                printf "\n"
+                last_row = current_row
+            }
+
+            function start_element(name, parent, position, format_id, name_attr, k, id_attr) {
+                parent = depth ? names[depth] : ""
+                names[++depth] = name
+                if (depth == 1) {
+                    if (root_seen || name != expected_root) fail("invalid XML root in " role)
+                    root_seen = 1
+                }
+                if ((role == "package" || role == "parts") && parent == "Relationships" && name == "Relationship") relation()
+                else if (role == "workbook" && parent == "workbook" && name == "workbookPr") {
+                    if (attr["date1904"] == "1" || attr["date1904"] == "true") epoch = 1
+                } else if (role == "workbook" && parent == "sheets" && name == "sheet") {
+                    name_attr = excel_escapes(attr["name"])
+                    if ((ENVIRON["XLSX_SHEET_NAME"] == "" && selected == "") || ENVIRON["XLSX_SHEET_NAME"] == name_attr) {
+                        id_attr = attr["r:id"]
+                        if (id_attr == "") for (k in attr) if (k ~ /:id$/) id_attr = attr[k]
+                        if (selected != "" || id_attr !~ /^[A-Za-z0-9._-]+$/) fail("invalid worksheet relationship ID")
+                        selected = id_attr
+                    }
+                } else if (role == "styles") {
+                    if (parent == "numFmts" && name == "numFmt") number_formats[attr["numFmtId"]] = attr["formatCode"]
+                    if (parent == "cellXfs" && name == "xf") {
+                        format_id = attr["numFmtId"] + 0
+                        style_dates[style_count++] = date_style(format_id)
+                    }
+                } else if (role == "strings") {
+                    if (parent == "sst" && name == "si") shared_text = ""
+                    if (name == "t" && (parent == "si" || parent == "r" && names[depth - 2] == "si")) text_mode = "shared"
+                } else if (role == "sheet") {
+                    if (parent == "sheetData" && name == "row") row_started(attr["r"])
+                    if (parent == "row" && name == "c") {
+                        position = attr["r"] == "" ? column + 1 : cell_position(attr["r"])
+                        if (position < 1 || position > 16384 || position <= column) fail("worksheet columns out of order or out of range")
+                        column = position
+                        cell_type = attr["t"]
+                        cell_style = attr["s"] + 0
+                        cell_text = ""
+                    }
+                    if (name == "v" && parent == "c" || name == "t" && (parent == "is" || parent == "r" && names[depth - 2] == "is")) text_mode = "cell"
+                }
+            }
+
+            function end_element(name, parent, value) {
+                if (!depth || names[depth] != name) fail("unbalanced XML in " role)
+                parent = names[depth - 1]
+                if (name == "t" || name == "v") text_mode = ""
+                if (role == "strings" && parent == "sst" && name == "si") shared_strings[shared_count++] = excel_escapes(shared_text)
+                if (role == "sheet" && parent == "row" && name == "c") {
+                    value = cell_text
+                    if (cell_type == "s" && value != "") {
+                        if (value !~ /^[0-9]+$/ || !((value + 0) in shared_strings)) fail("missing shared string")
+                        value = shared_strings[value + 0]
+                    } else if ((cell_type == "" || cell_type == "n") && style_dates[cell_style] && value ~ /^-?[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$/) value = excel_date(value)
+                    else if (cell_type == "b" && (value == "0" || value == "1")) value = value == "1" ? "TRUE" : "FALSE"
+                    else value = excel_escapes(value)
+                    cells[column] = value
+                }
+                if (role == "sheet" && parent == "sheetData" && name == "row") row_ended()
+                delete names[depth--]
+            }
+
+            function content(value) {
+                if (text_mode != "") {
+                    gsub(/\r\n?/, "\n", value)
+                    value = entities(value)
+                    if (text_mode == "shared") shared_text = shared_text value
+                    else cell_text = cell_text value
+                }
+            }
+
+            function read_token(token, at, char, quote, head, tail, self_close, name) {
+                if (comment || substr(token, 1, 3) == "!--") {
+                    at = index(token, "-->")
+                    comment = !at
+                    if (at) content(substr(token, at + 3))
+                    return
+                }
+                if (substr(token, 1, 1) == "?") {
+                    at = index(token, "?>")
+                    if (!at) fail("unterminated XML declaration")
+                    if (substr(token, 1, 4) == "?xml" && tolower(token) ~ /encoding/ && tolower(token) !~ /utf-8|us-ascii/) fail("XML encoding is not UTF-8")
+                    return
+                }
+                if (substr(token, 1, 1) == "!") fail("unsupported XML declaration")
+                for (at = 1; at <= length(token); at++) {
+                    char = substr(token, at, 1)
+                    if (quote != "") { if (char == quote) quote = "" }
+                    else if (char == "\"" || char == apostrophe) quote = char
+                    else if (char == ">") break
+                }
+                if (at > length(token)) fail("unterminated XML element")
+                head = substr(token, 1, at - 1)
+                tail = substr(token, at + 1)
+                if (substr(head, 1, 1) == "/") {
+                    sub(/[[:space:]]+$/, "", head)
+                    end_element(local_name(substr(head, 2)))
+                } else {
+                    self_close = sub(/\/[[:space:]]*$/, "", head)
+                    if (!match(head, /^[A-Za-z_][A-Za-z0-9_.:-]*/)) fail("invalid XML element name")
+                    name = local_name(substr(head, 1, RLENGTH))
+                    attributes(substr(head, RLENGTH + 1))
+                    start_element(name)
+                    if (self_close) end_element(name)
+                }
+                content(tail)
+            }
+
+            function finish_document() {
+                if (!root_seen || depth || comment) fail("truncated XML in " role)
+                if (role == "sheet" && last_row < 1) fail("selected worksheet has no rows")
+            }
+
+            FNR == 1 {
+                if (have_document) finish_document()
+                have_document = 1
+                root_seen = 0
+                if (mode != "csv") role = mode
+                else if (FILENAME == ENVIRON["XLSX_TMP"] "/xlsx-strings.xml") role = "strings"
+                else if (FILENAME == ENVIRON["XLSX_TMP"] "/xlsx-styles.xml") role = "styles"
+                else role = "sheet"
+                expected_root = role == "package" || role == "parts" ? "Relationships" : (role == "strings" ? "sst" : (role == "styles" ? "styleSheet" : (role == "sheet" ? "worksheet" : "workbook")))
+                prefix = $0
+                if (substr(prefix, 1, 3) == sprintf("%c%c%c", 239, 187, 191)) prefix = substr(prefix, 4)
+                if (prefix !~ /^[[:space:]]*$/) fail("XML encoding is not UTF-8, or invalid XML prefix")
+                next
+            }
+            { read_token($0) }
+            END {
+                if (failed) exit 1
+                if (!have_document) fail("empty XML file")
+                finish_document()
+                if (mode == "package") {
+                    if (book == "") fail("workbook relationship not found")
+                    print book
+                } else if (mode == "workbook") {
+                    if (selected == "") fail("worksheet not found")
+                    print selected
+                    print epoch + 0
+                } else if (mode == "parts") {
+                    if (worksheet == "") fail("worksheet relationship not found")
+                    print worksheet
+                    print strings_member
+                    print styles_member
+                }
+            }
+        ' "$2" ${3+"$3"} ${4+"$4"}; then
+            return 0
+        fi
+        while IFS= read -r issue; do printf '%s\n' "$issue" >&2; done < "$tmp/xlsx-error"
+        return 1
+    }
+
+    xlsx_extract _rels/.rels "$tmp/xlsx-package.xml" || exit 1
+    xlsx_book=$(xlsx_parse package "$tmp/xlsx-package.xml") || exit 1
+    xlsx_extract "$xlsx_book" "$tmp/xlsx-workbook.xml" || exit 1
+    xlsx_parse workbook "$tmp/xlsx-workbook.xml" > "$tmp/xlsx-selection" || exit 1
+    { IFS= read -r xlsx_sid && IFS= read -r xlsx_epoch; } < "$tmp/xlsx-selection" || exit 1
+
+    case $xlsx_book in
+        */*) xlsx_rels=${xlsx_book%/*}/_rels/${xlsx_book##*/}.rels ;;
+        *) xlsx_rels=_rels/$xlsx_book.rels ;;
+    esac
+    xlsx_extract "$xlsx_rels" "$tmp/xlsx-rels.xml" || exit 1
+    xlsx_parse parts "$tmp/xlsx-rels.xml" > "$tmp/xlsx-parts" || exit 1
+    {
+        IFS= read -r xlsx_sheet_part && IFS= read -r xlsx_strings_part && IFS= read -r xlsx_styles_part
+    } < "$tmp/xlsx-parts" || exit 1
+
+    xlsx_extract "$xlsx_sheet_part" "$tmp/xlsx-sheet.xml" || exit 1
+    set -- "$tmp/xlsx-sheet.xml"
+    if [ -n "$xlsx_styles_part" ]; then
+        xlsx_extract "$xlsx_styles_part" "$tmp/xlsx-styles.xml" || exit 1
+        set -- "$tmp/xlsx-styles.xml" "$@"
+    fi
+    if [ -n "$xlsx_strings_part" ]; then
+        xlsx_extract "$xlsx_strings_part" "$tmp/xlsx-strings.xml" || exit 1
+        set -- "$tmp/xlsx-strings.xml" "$@"
+    fi
+    xlsx_parse csv "$@"
+)
+
+# Convert quoted UTF-8 CSV into a single-sheet XLSX. The caller provides a
+# private $tmp and controls publication of the output path.
+csv_to_xlsx() (
+    if [ "$#" -ne 3 ]; then
+        printf '%s\n' 'csv_to_xlsx needs an input CSV, an output path and a sheet name.' >&2
+        exit 1
+    fi
+    if ! command -v zip >/dev/null 2>&1; then
+        printf '%s\n' 'The zip command is required for XLSX output.' >&2
+        exit 1
+    fi
+    case $3 in
+        'Mapping Table'|Result) ;;
+        *) printf '%s\n' "Unsupported worksheet name: $3" >&2; exit 1 ;;
+    esac
+    writer_input=$1
+    writer_output=$2
+    writer_sheet=$3
+    writer_dir=$tmp/xlsx-writer
+    unset ZIP ZIPOPT ZIP_OPTS
+    LC_ALL=C
+    export LC_ALL
+    (umask 077; mkdir "$writer_dir") || exit 1
+    trap 'rm -rf "$writer_dir"' 0
+    trap 'exit 1' HUP INT TERM
+    mkdir -p "$writer_dir/_rels" "$writer_dir/xl/_rels" "$writer_dir/xl/worksheets" || exit 1
+    cd "$writer_dir" || exit 1
+
+    cat > '[Content_Types].xml' <<'XML' || exit 1
+<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>
+XML
+    cat > _rels/.rels <<'XML' || exit 1
+<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>
+XML
+    cat > xl/workbook.xml <<XML || exit 1
+<?xml version="1.0" encoding="UTF-8"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <bookViews><workbookView/></bookViews>
+  <sheets><sheet name="$writer_sheet" sheetId="1" r:id="rId1"/></sheets>
+</workbook>
+XML
+    cat > xl/_rels/workbook.xml.rels <<'XML' || exit 1
+<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>
+XML
+    cat > xl/styles.xml <<'XML' || exit 1
+<?xml version="1.0" encoding="UTF-8"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+  </fonts>
+  <fills count="3">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF1F4E78"/><bgColor indexed="64"/></patternFill></fill>
+  </fills>
+  <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>
+XML
+
+    if ! awk -v sheet="$writer_sheet" '
+        function fail(message) {
+            print "Cannot write XLSX (CSV line " NR "): " message > "csv-error"
+            failed = 1
+            exit 1
+        }
+        function column_name(n,    label) {
+            while (n > 0) {
+                label = substr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", ((n - 1) % 26) + 1, 1) label
+                n = int((n - 1) / 26)
+            }
+            return label
+        }
+        function escaped_text(value,    escaped, matched) {
+            # Protect the leading underscore of literal OOXML escape notation.
+            # XML 1.0 control characters use the OOXML escape notation.
+            while (match(value, /_[xX][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]_|[\000-\010\013\014\016-\037]|\357\277[\276\277]/)) {
+                matched = substr(value, RSTART, RLENGTH)
+                escaped = escaped substr(value, 1, RSTART - 1)
+                if (RLENGTH == 7) {
+                    escaped = escaped "_x005F_" substr(matched, 2, 5)
+                    # The final underscore can start another literal escape.
+                    value = substr(value, RSTART + RLENGTH - 1)
+                } else {
+                    escaped = escaped escapes[matched]
+                    value = substr(value, RSTART + RLENGTH)
+                }
+            }
+            escaped = escaped value
+            gsub(/&/, "\\&amp;", escaped)
+            gsub(/</, "\\&lt;", escaped)
+            gsub(/>/, "\\&gt;", escaped)
+            gsub(/\r/, "\\&#13;", escaped)
+            return escaped
+        }
+        function append_value(fragment) {
+            value = value fragment
+            if (length(value) > 98301)
+                fail("cell exceeds the Excel text limit")
+        }
+        function write_cell(    code_units) {
+            if (++col > 16384)
+                fail("row exceeds the Excel column limit")
+            if (length(value) > 32767) {
+                code_units = value
+                gsub(/[\360-\364][\200-\277][\200-\277][\200-\277]/, "XX", code_units)
+                gsub(/[\200-\277]/, "", code_units)
+                if (length(code_units) > 32767)
+                    fail("cell exceeds the Excel text limit")
+            }
+            if (!(col in names))
+                names[col] = column_name(col)
+            printf "<c r=\"%s%d\" t=\"inlineStr\"%s><is><t xml:space=\"preserve\">%s</t></is></c>\n", \
+                names[col], row, (row == 1 ? " s=\"1\"" : ""), escaped_text(value)
+            value = ""
+        }
+        BEGIN {
+            FS = "\n"
+            for (i = 1; i < 32; i++)
+                escapes[sprintf("%c", i)] = sprintf("_x%04X_", i)
+            escapes["\357\277\276"] = "_xFFFE_"
+            escapes["\357\277\277"] = "_xFFFF_"
+            print "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            print "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">"
+            print "<sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/><selection pane=\"bottomLeft\" activeCell=\"A2\" sqref=\"A2\"/></sheetView></sheetViews>"
+            print "<sheetFormatPr defaultColWidth=\"22\" defaultRowHeight=\"15\"/>"
+            if (sheet == "Mapping Table") {
+                print "<cols><col min=\"1\" max=\"1\" width=\"14\" customWidth=\"1\"/>"
+                print "<col min=\"2\" max=\"2\" width=\"22\" customWidth=\"1\"/>"
+                print "<col min=\"3\" max=\"4\" width=\"42\" customWidth=\"1\"/>"
+                print "<col min=\"5\" max=\"5\" width=\"30\" customWidth=\"1\"/></cols>"
+            }
+            print "<sheetData>"
+        }
+        {
+            line = $0
+            if (NR == 1)
+                sub(/^\357\273\277/, "", line)
+            if (!in_field) {
+                if (++row > 1048576)
+                    fail("sheet exceeds the Excel row limit")
+                printf "<row r=\"%d\">\n", row
+                col = 0
+            }
+            position = 1
+            for (;;) {
+                if (!in_field) {
+                    if (substr(line, position, 1) != "\"")
+                        fail("expected a quoted field")
+                    position++
+                    in_field = 1
+                }
+                quote = index(substr(line, position), "\"")
+                if (!quote) {
+                    append_value(substr(line, position) "\n")
+                    next
+                }
+                append_value(substr(line, position, quote - 1))
+                position += quote
+                following = substr(line, position, 1)
+                if (following == "\"") {
+                    append_value("\"")
+                    position++
+                    continue
+                }
+                write_cell()
+                in_field = 0
+                if (following == "") {
+                    if (sheet == "Mapping Table" && col != 5)
+                        fail("the mapping table requires exactly five fields per row")
+                    if (col > widest)
+                        widest = col
+                    print "</row>"
+                    next
+                }
+                if (following != ",")
+                    fail("unexpected character after a quoted field")
+                position++
+            }
+        }
+        END {
+            if (failed)
+                exit 1
+            if (in_field)
+                fail("unterminated quoted field")
+            if (!row)
+                fail("the CSV has no header row")
+            printf "</sheetData><autoFilter ref=\"A1:%s%d\"/></worksheet>\n", names[widest], row
+        }
+    ' "$writer_input" > xl/worksheets/sheet1.xml; then
+        if [ -f csv-error ]; then
+            cat csv-error >&2
+        fi
+        exit 1
+    fi
+
+    zip -q -X book.xlsx '[Content_Types].xml' _rels/.rels xl/workbook.xml \
+        xl/_rels/workbook.xml.rels xl/styles.xml xl/worksheets/sheet1.xml || exit 1
+    mv -f book.xlsx "$writer_output"
+)
+
+# Parse UTF-8 CSV once. The work files used for sorting contain only validated
+# path components and row numbers. Original free text stays in the CSV files.
+read_records() {
+    FM_DIR=$tmp FM_NAME=$file_column FM_ID=$id_column FM_MODE=$mode awk '
+    function fail(msg) {
+        print "Input error near line " NR ": " msg > err
+        bad=1
+        exit 2
+    }
+    function trim(v) { sub(/^[ \t\r\n]+/,"",v); sub(/[ \t\r\n]+$/,"",v); return v }
+    function quote(v) { gsub(/"/,"\"\"",v); return "\"" v "\"" }
+    function pick(i) { return i>0 && i<=n ? trim(cell[i]) : "" }
+    function parse(s,    end,v,nextline) {
+        n=0
+        for (;;) {
+            if (substr(s,1,1)=="\"") {
+                s=substr(s,2)
+                v=""
+                for (;;) {
+                    end=index(s,"\"")
+                    if (!end) {
+                        if ((getline nextline)<=0) fail("unclosed quoted field")
+                        sub(/\r$/,"",nextline)
+                        v=v s "\n"
+                        s=nextline
+                        continue
+                    }
+                    v=v substr(s,1,end-1)
+                    s=substr(s,end+1)
+                    if (substr(s,1,1)!="\"") break
+                    v=v "\""
+                    s=substr(s,2)
+                }
+                if (s!="" && substr(s,1,1)!=",") fail("unexpected character after closing quote")
+            } else {
+                end=index(s,",")
+                v=end ? substr(s,1,end-1) : s
+                if (index(v,"\"")) fail("quote in an unquoted field")
+                s=end ? substr(s,end) : ""
+            }
+            cell[++n]=v
+            if (s=="") break
+            s=substr(s,2)
+        }
+    }
+    function lookup(s) {
+        s=toupper(trim(s))
+        if (s in pos) {
+            if (pos[s]<0) fail("duplicate header " s)
+            return pos[s]
+        }
+        return 0
+    }
+    function choose(s,aliases,option,    i,k,v) {
+        if (s!="") {
+            v=lookup(s)
+            if (v) return v
+            s=toupper(s)
+            if (s ~ /^[A-Z]+$/ && length(s)<=3) {
+                for (i=1;i<=length(s);i++) v=26*v+index("ABCDEFGHIJKLMNOPQRSTUVWXYZ",substr(s,i,1))
+                if (v>0 && v<=width) return v
+            }
+            fail("invalid " option " selection: " s)
+        }
+        for (i=1;i<=width;i++) {
+            k=toupper(trim(cell[i]))
+            gsub(/[ _\t-]/,"",k)
+            if (k ~ aliases) {
+                if (v) fail("ambiguous column, use " option)
+                v=i
+            }
+        }
+        if (!v) fail("column not found, use " option)
+        return v
+    }
+    function headers(    i,k) {
+        width=n
+        for (i=1;i<=width;i++) {
+            k=toupper(trim(cell[i]))
+            if (k!="") pos[k]=(k in pos ? -1 : i)
+        }
+        dt=lookup("FILE_CREATE_DATETIME")
+        typ=lookup("GC_CTX_TYPE_CD")
+        if ((dt>0)!=(typ>0)) fail("provide both FILE_CREATE_DATETIME and GC_CTX_TYPE_CD, or neither")
+        id=dt ? lookup("CTX_ID") : 0
+        if (!id) id=choose(ENVIRON["FM_ID"],"^(WONO|WORKORDERNUMBER|WORKORDER|ID|CTXID|编号|工单号)$","--id-column")
+        stored=lookup("STORED_FILE_NAME")
+        fn=stored
+        if (!fn || ENVIRON["FM_NAME"]!="") fn=choose(ENVIRON["FM_NAME"],"^(FILENAME|ATTACHMENT|ATTACHMENTNAME|ATTACHMENTFILENAME|DOCNAME|DOCUMENTNAME|文件名|文件名称|附件名称|附件文件名)$","--file-column")
+        if (id==fn || id==dt || id==typ || fn==dt || fn==typ) fail("select distinct columns")
+        if (!stored) stored=fn
+        num=lookup("BUSINESS_NUMBER")
+        if (!num) num=id
+        orig=lookup("ORIGINAL_FILE_NAME")
+        uploaded=lookup("UPLOADED_FILE_NAME")
+        display=lookup("DISPLAY_FILE_NAME")
+        generic=lookup("FILE_NAME")
+    }
+    function yearOf(s,   a,b,y,m,d,last,t) {
+        if (s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9]\.[0-9][0-9]\.[0-9][0-9](\.[0-9]+)?$/) {
+            s=substr(s,1,10) " " substr(s,12,2) ":" substr(s,15,2) ":" substr(s,18)
+        }
+        if (s !~ /^[0-9][0-9][0-9][0-9][\/-][0-9][0-9]?[\/-][0-9][0-9]?([ T][0-9][0-9]:[0-9][0-9](:[0-9][0-9](\.[0-9]+)?)?)?$/) return ""
+        split(s,a,/[ T]/)
+        if (index(a[1],"-") && index(a[1],"/")) return ""
+        if (a[2]!="") {
+            split(a[2],t,/[:.]/)
+            if (t[1]+0>23 || t[2]+0>59 || t[3]+0>59 || length(t[4])>9) return ""
+        }
+        split(a[1],b,/[\/-]/)
+        y=b[1]+0; m=b[2]+0; d=b[3]+0
+        if (y<1 || m<1 || m>12 || d<1) return ""
+        last=days[m]
+        if (m==2 && y%4==0 && (y%100!=0 || y%400==0)) last++
+        return d<=last ? b[1] : ""
+    }
+    function component(v) {
+        return v!="" && v!="." && v!=".." && v !~ /[. ]$/ && v !~ /[[:cntrl:]<>:"\/\\|?*]/ &&
+               toupper(v) !~ /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/
+    }
+    function write_row(    i,v,original,number,server,record) {
+        record=""
+        for (i=1;i<=width;i++) {
+            v=i<=n ? cell[i] : ""
+            record=record (i>1 ? "," : "") quote(v)
+        }
+        if (row==1) {
+            print bom record ",\"Mapping Status\",\"Failure Reason\"" > raw
+            print bom "\"业务类型\",\"业务编号\",\"附件原名\",\"服务器文件名\",\"文件创建时间\"" > user
+            return
+        }
+        # Use a single physical line per record in the temporary result file.
+        gsub(/%/,"%25",record)
+        gsub(/\n/,"%0A",record)
+        print row "\t" record > raw
+        original=pick(orig)
+        if (original=="") original=pick(uploaded)
+        if (original=="") original=pick(display)
+        if (original=="") original=pick(generic)
+        number=pick(num); server=pick(stored)
+        if (kind!="" || number!="" || original!="" || server!="" || stamp!="")
+            print quote(kind) "," quote(number) "," quote(original) "," quote(server) "," quote(stamp) > user
+    }
+    BEGIN {
+        FS="\n"
+        root=ENVIRON["FM_DIR"]
+        err=root "/error"; raw=root "/raw"; user=root "/mapping.csv"
+        invalid=root "/early"; valid=root "/valid"
+        apply=(ENVIRON["FM_MODE"]=="apply")
+        bom=sprintf("%c%c%c",239,187,191)
+        split("31 28 31 30 31 30 31 31 30 31 30 31",days," ")
+    }
+    {
+        line=$0
+        if (NR==1 && substr(line,1,3)==bom) line=substr(line,4)
+        sub(/\r$/,"",line)
+        parse(line)
+        row++
+        if (row==1) {
+            headers()
+            if (apply) write_row()
+            next
+        }
+        while (n>width && cell[n]=="") n--
+        if (n>width) fail("more data fields than headers")
+        ident=pick(id); name=pick(fn); stamp=pick(dt); kind=pick(typ)
+        if (apply) write_row()
+        if (ident=="" && name=="" && stamp=="" && kind=="") next
+        year=dt ? yearOf(stamp) : ""
+        problem=""
+        if (!component(ident)) problem="Invalid or blank identifier."
+        else if (!component(name)) problem="Invalid or blank file name."
+        else if (dt && year=="") problem="Invalid FILE_CREATE_DATETIME."
+        else if (typ && !component(kind)) problem="Invalid GC_CTX_TYPE_CD."
+        if (problem!="") {
+            print row "\tMove failed\t" problem > invalid
+            next
+        }
+        group=dt ? year "/" kind : "-"
+        folder=dt ? group "/" ident : ident
+        print tolower(group) "\t" group "\t" tolower(folder) "\t" folder "\t" name "\t" row > valid
+    }
+    END {
+        if (!bad && row<1) fail("empty input")
+    }' "$tmp/input.csv"
+}
+
+# find passes batches as arguments. Reject control characters before making TSV,
+# so even a file with a line break can never produce a second, invented path.
+scan_files() {
+    find "$source_dir" -type f -exec sh -c '
+        excluded=$1; input=$2; script=$3; config=$4; tab=$5; cr=$6; nl=$7
+        shift 7
+        for file do
+            case $file in
+                "$excluded"/*|"$input"|"$script"|"$config") continue ;;
+                *"$tab"*|*"$cr"*|*"$nl"*) echo "A source path contains a tab or line break." >&2; exit 1 ;;
+            esac
+            printf "%s\t%s\n" "${file##*/}" "$file" || exit 1
+        done
+    ' sh "$tmp" "$excel" "$script_path" "$config" "$tab" "$cr" "$nl" {} + > "$tmp/files" || return 1
+    sort -t "$tab" -k1,1 -k2,2 "$tmp/files" > "$tmp/sources"
+}
+
+# Sort on disk so memory is bounded by one filename group, not by all files.
+prepare_rules() {
+    sort "$tmp/valid" > "$tmp/by-folder" || return 1
+    awk -F '\t' '
+        ("x"$1==prevGroup && "x"$2!=group) { print "g" $1 }
+        ("x"$3==prevFolder && "x"$4!=folder) { print "d" $3 }
+        {prevGroup="x"$1; group="x"$2; prevFolder="x"$3; folder="x"$4}
+    ' "$tmp/by-folder" > "$tmp/ambiguous" || return 1
+    FM_DIR=$tmp awk -F '\t' '
+        BEGIN { early=ENVIRON["FM_DIR"] "/early" }
+        FILENAME==ARGV[1] { conflict[$0]=1; next }
+        ("g"$1 in conflict || "d"$3 in conflict) {
+            print $6 "\tMapping conflict\tFolders differ only by case." >> early
+            next
+        }
+        {print $5 "\t" $4 "\t" $6}
+    ' "$tmp/ambiguous" "$tmp/by-folder" > "$tmp/by-name" || return 1
+    sort -t "$tab" -k1,1 -k2,2 "$tmp/by-name" > "$tmp/rules"
+}
+
+match_files() {
+    FM_DIR=$tmp FM_MODE=$mode awk -F '\t' '
+    function advance(    entry,rc,j) {
+        rc=(getline entry < sources)
+        if (rc<0) {broken=1; exit 1}
+        if (!rc) {current=""; return}
+        j=index(entry,"\t")
+        current="f" substr(entry,1,j-1)
+        path=substr(entry,j+1)
+        scanned++
+    }
+    function finish(   i) {
+        if (!count) return
+        while (current==name) {
+            hits++
+            if (apply) {
+                for (i=1;i<=count;i++)
+                    print path "\t" folders[i] "\t" jobs[i] "\t" group "\t" i "\t" count > actions
+            }
+            advance()
+        }
+        count=0
+    }
+    BEGIN {
+        root=ENVIRON["FM_DIR"]
+        sources=root "/sources"; bindings=root "/bindings"; early=root "/early"
+        actions=root "/actions"; uniqueFolders=root "/folders"
+        apply=(ENVIRON["FM_MODE"]=="apply")
+        advance()
+    }
+    {
+        if ("f"$1!=name) {
+            finish()
+            name="f"$1
+            group++
+            while (current!="" && current<name) advance()
+        }
+        if (current!=name) {
+            missing++
+            if (apply) print $3 "\tNot found\t" >> early
+            next
+        }
+        if (!count || "d"folders[count]!="d"$2) {
+            count++
+            folders[count]=$2
+            jobs[count]=++job
+            print $2 > uniqueFolders
+        }
+        matched++
+        if (apply) print $3 "\t" jobs[count] "\t" group > bindings
+    }
+    END {
+        if (broken) exit 1
+        finish()
+        while (current!="") advance()
+        printf "Scanned %d files. Matched %d files across %d rows. Not found: %d rows.\n",scanned,hits,matched,missing
+    }' "$tmp/rules" || return 1
+    sort -u "$tmp/folders" > "$tmp/distinct" || return 1
+    awk -F '\t' '
+        FILENAME==ARGV[1] { total++; next }
+        $2=="Move failed" { invalid++ }
+        $2=="Mapping conflict" { conflicts++ }
+        END { printf "Destination folders: %d. Invalid: %d rows. Conflicts: %d rows.\n",total,invalid,conflicts }
+    ' "$tmp/distinct" "$tmp/early"
+}
+
+# Use hard links for a single destination on the same filesystem. When copying,
+# reserve a new name with noclobber and verify the bytes before removing sources.
+copy_new() (
+    set -C
+    exec 3>"$2" || exit 1
+    if ! cat "$1" >&3 || ! cmp -s "$1" "$2"; then
+        rm -f "$2"
+        exit 1
+    fi
+)
+
+make_folder() {
+    branch=$target
+    case $branch/$1/ in "$source_dir/"*) return 1 ;; esac
+    [ -d "$branch" ] && [ ! -L "$branch" ] || return 1
+    remaining=$1
+    while [ -n "$remaining" ]; do
+        part=${remaining%%/*}
+        case $part in ''|.|..) return 1 ;; esac
+        branch=$branch/$part
+        [ ! -L "$branch" ] || return 1
+        if [ ! -d "$branch" ]; then mkdir "$branch" || return 1; fi
+        case $remaining in
+            */*) remaining=${remaining#*/} ;;
+            *) break ;;
+        esac
+    done
+}
+
+save_file() {
+    destination=$target/$folder/$filename
+    [ -f "$src" ] && [ ! -L "$src" ] || { reason='Source unavailable'; return 1; }
+    make_folder "$folder" || { reason='Cannot create or access destination directory'; return 1; }
+    base=$filename
+    ext=
+    case $filename in
+        ?*.*) base=${filename%.*}; ext=.${filename##*.} ;;
+    esac
+    number=1
+    while exists "$destination" || [ "$destination" = "$result" ]; do
+        number=$((number+1))
+        destination=$target/$folder/${base}_$number$ext
+    done
+    if [ "$total" -eq 1 ] && ln "$src" "$destination" 2>/dev/null; then
+        [ -f "$destination" ] && [ ! -L "$destination" ] && return 0
+        reason='Cannot confirm new destination'
+        return 1
+    fi
+    if exists "$destination" || ! copy_new "$src" "$destination"; then
+        reason='Cannot create or verify destination'
+        return 1
+    fi
+}
+
+# Directory names may contain double quotes and need CSV escaping.
+log_operation() {
+    printf '"%s","%s","%s","%s","%s","%s","%s"\n' "$when" "$1" "$filename" "$csv_src" "$2" "$3" "$4" >&4 ||
+        die 1 'Cannot write operation log. Check the output filesystem.'
+}
+
+archive_files() {
+    while IFS="$tab" read -r src folder job group ordinal total; do
+        filename=${src##*/}
+        if [ "$ordinal" -eq 1 ]; then
+            complete=yes
+            when=$(date '+%Y-%m-%d %H:%M:%S') || die 1 'Cannot read the system clock.'
+            csv_src=$src
+            case $src in
+                *'"'*) csv_src=$(printf '%s\n' "$src" | awk '{gsub(/"/,"\"\"");print}') || die 1 'Cannot quote path.' ;;
+            esac
+        fi
+        if save_file; then
+            status=Mapped
+            reason=
+        else
+            status='Move failed'
+            complete=no
+            printf 'j%s\t%s\n' "$job" "$reason" >> "$tmp/failures" || die 1 'Cannot record a failure.'
+        fi
+        csv_dest=$destination
+        case $destination in
+            *'"'*) csv_dest=$(printf '%s\n' "$destination" | awk '{gsub(/"/,"\"\"");print}') || die 1 'Cannot quote path.' ;;
+        esac
+        log_operation "${folder##*/}" "$csv_dest" "$status" "$reason"
+        if [ "$ordinal" -eq "$total" ] && [ "$complete" = yes ]; then
+            if [ ! -f "$src" ] || [ -L "$src" ] || ! rm "$src"; then
+                reason='Destination saved but source could not be deleted'
+                printf 'g%s\t%s\n' "$group" "$reason" >> "$tmp/failures" || die 1 'Cannot record a failure.'
+                log_operation '' '' 'Move failed' "$reason"
+            fi
+        fi
+    done < "$tmp/actions"
+}
+
+build_result() {
+    # Each association points to the outcome shared by duplicate workbook rows.
+    awk -F '\t' '
+        FILENAME==ARGV[1] { reason[$1]=$2; next }
+        {
+            j="j"$2; g="g"$3
+            if (j in reason) print $1 "\tMove failed\t" reason[j]
+            else if (g in reason) print $1 "\tMove failed\t" reason[g]
+            else print $1 "\tMapped\t"
+        }
+    ' "$tmp/failures" "$tmp/bindings" > "$tmp/delivered" || return 1
+    sort -n -k1,1 "$tmp/early" "$tmp/delivered" > "$tmp/status" || return 1
+    FM_DIR=$tmp awk -F '\t' '
+        function advance(   rc,s) {
+            rc=(getline s < status_file)
+            if (rc<0) exit 1
+            if (rc==0) {wanted=0; return}
+            split(s,info,"\t"); wanted=info[1]+0
+        }
+        BEGIN {status_file=ENVIRON["FM_DIR"] "/status"; advance()}
+        NR==1 { print; next }
+        {
+            pos=index($0,"\t")
+            id=substr($0,1,pos-1)+0
+            record=substr($0,pos+1)
+            gsub(/%0A/,"\n",record)
+            gsub(/%25/,"%",record)
+            state=""; reason=""
+            if (wanted==id) {
+                state=info[2]; reason=info[3]
+                if (state=="Mapping conflict" || state=="Move failed") errors++
+                advance()
+            }
+            print record ",\"" state "\",\"" reason "\""
+        }
+        END {
+            if (wanted) exit 1
+            stats=ENVIRON["FM_DIR"] "/nfailed"
+            print errors+0 > stats
+        }
+    ' "$tmp/raw" > "$tmp/result.csv"
+}
+
+# Build beside the report destination so publication never overwrites an old file.
+publish_report() {
+    if [ "$output_format" = xlsx ]; then
+        csv_to_xlsx "$1" "$stage/output.xlsx" "$2" || return 1
+        ready=$stage/output.xlsx
+    else
+        ready=$1
+    fi
+    if exists "$3"; then return 1; fi
+    if ! ln "$ready" "$3" 2>/dev/null; then
+        exists "$3" && return 1
+        copy_new "$ready" "$3" || return 1
+    fi
+    [ -f "$3" ] && [ ! -L "$3" ] || return 1
+    rm -f "$ready"
+}
+
+if [ "$input_format" = xlsx ]; then
+    xlsx_to_csv > "$tmp/input.csv" || die 1 'Cannot read the selected worksheet. Try a UTF-8 CSV export.'
+    rm -f "$tmp/xlsx-sheet.xml" "$tmp/xlsx-styles.xml" "$tmp/xlsx-strings.xml"
+else
+    cat "$excel" > "$tmp/input.csv" || die 1 'Cannot read input CSV.'
+fi
+for file in early valid actions bindings folders failures; do
+    : > "$tmp/$file" || die 1 'Cannot write temporary files.'
+done
+if ! read_records; then
+    if [ -s "$tmp/error" ]; then cat "$tmp/error" >&2; fi
+    die 2 'Failed to read input records. Check headers, delimiter and encoding.'
+fi
+rm -f "$tmp/input.csv"
+prepare_rules || die 1 'Cannot prepare mapping rules.'
+rm -f "$tmp/valid" "$tmp/by-folder" "$tmp/by-name" "$tmp/ambiguous"
+scan_files || die 1 'Cannot finish the source scan.'
+rm -f "$tmp/files"
+match_files || die 1 'Cannot finish matching.'
+rm -f "$tmp/rules" "$tmp/sources" "$tmp/folders" "$tmp/distinct"
+if [ "$mode" = preview ]; then
+    printf '%s\n' 'Preview finished. No files were moved.'
+    exit 0
+fi
+
+mkdir -p "$report_dir" || die 1 'Cannot create the result directory.'
+mkdir "$report_dir/.file-mapping-stage.$$" || die 1 'Cannot stage output files.'
+stage=$report_dir/.file-mapping-stage.$$
+if [ -s "$tmp/actions" ]; then
+    mkdir -p "$target" || die 1 'Cannot create target directory.'
+fi
+set -C
+exec 4>"$log" || die 1 'Cannot create operation log.'
+set +C
+printf '\357\273\277"Time","Identifier","File Name","Source","Destination","Status","Reason"\n' >&4 ||
+    die 1 'Cannot write operation log.'
+publish_report "$tmp/mapping.csv" 'Mapping Table' "$mapping" ||
+    die 1 'Cannot publish the mapping table. No source files were removed.'
+printf 'Mapping table: %s\nLog: %s\n' "$mapping" "$log"
+archive_files || die 1 "Archive interrupted. Check $log"
+exec 4>&-
+build_result && publish_report "$tmp/result.csv" Result "$result" ||
+    die 1 "Cannot publish the internal result. Check the operation log before retrying: $log"
+printf 'Result: %s\n' "$result"
+IFS= read -r failures < "$tmp/nfailed" || die 1 'Cannot confirm final status.'
+if [ "$failures" -gt 0 ]; then die 1 "$failures failed or conflicting rows. Review the result and log."; fi
+printf '%s\n' 'Archive finished.'

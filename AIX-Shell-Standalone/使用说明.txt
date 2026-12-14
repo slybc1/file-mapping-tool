@@ -1,0 +1,95 @@
+AIX 文件归档工具　独立 Shell 版
+
+一、放置文件
+
+运行程序只需要 file-mapping.sh。将它按二进制模式上传，保留 Unix LF 换行。
+将 Excel 映射表命名为 map.xlsx，或将要使用的工作表另存为 CSV UTF-8（逗号分隔），命名为 map.csv。
+测试目录结构如下。test1、testresult 和 test 平级。
+
+temp/
+├── test/
+│   ├── file-mapping.sh
+│   └── map.xlsx 或 map.csv
+├── test1/
+│   ├── 附件
+│   └── test2/
+│       └── 更多附件
+└── testresult/
+
+进入 test 目录后再运行以下命令。脚本由 sh 解释执行，具有读取权限即可。
+开始前准备好可移动的测试附件副本。运行账号需能遍历并读取源目录、写入报表和目标目录，正式执行时还需在源目录创建锁并删除已归档的源文件。
+
+二、检查本机命令
+
+sh file-mapping.sh check
+
+看到 Shell and basic commands: OK 表示基本命令可用。下面两行分别显示 unzip 和 zip 的状态。
+• 两个都是 OK 时，可直接读取 map.xlsx 并输出 Excel。
+• 有 unzip、缺 zip 时，可读取 Excel，默认输出 UTF-8 CSV。
+• 缺 unzip 时，在电脑上将 Excel 的目标工作表另存为 CSV UTF-8，再使用下文 CSV 命令。
+• CSV 输入输出只用 sh、awk、find、sort、ln、cat、cmp 等系统命令。程序不调用 Java、JAR、Python 或 Perl。
+• 检查时会搜索系统 PATH 以及 /opt/freeware/bin。Excel 模式使用兼容 Info-ZIP 的 zip 和 unzip。
+  IBM AIX Toolbox 介绍 https://www.ibm.com/support/pages/aix-toolbox-open-source-software-overview
+
+三、先预检查，再正式执行
+
+如目录中有原版 mapping.conf，脚本会沿用其中的 EXCEL、SOURCE、TARGET，并忽略 JAVA_CMD。请先核对 check 打印的路径。
+不带配置时，脚本默认读取同目录 map.xlsx。如果只放了 map.csv，会自动读取 CSV。
+下面每组先执行第一条，确认数量、目录和列都正确后再执行第二条。每批只选择一组。
+
+默认目录、自动识别列
+
+sh file-mapping.sh preview
+
+sh file-mapping.sh apply
+
+指定 R 列保存服务器文件名，使用 Excel 输入和输出
+
+sh file-mapping.sh preview --excel map.xlsx --file-column R --result batch01.xlsx
+
+sh file-mapping.sh apply --excel map.xlsx --file-column R --result batch01.xlsx
+
+仅使用系统命令，读取和输出 CSV
+
+sh file-mapping.sh preview --excel map.csv --result batch01.csv
+
+sh file-mapping.sh apply --excel map.csv --result batch01.csv
+
+临时更换工作表和目录时，先按实际路径调整以下示例。正式执行时只将 preview 改为 apply。
+
+sh file-mapping.sh preview --excel "/data/test/map.xlsx" --sheet "Export" --source "/data/test1" --target "/data/testresult" --result "/data/test/batch02.xlsx"
+
+配置文件中的相对路径从脚本目录开始计算，命令行参数中的相对路径从终端当前目录开始计算。带空格的命令行参数要用双引号。
+--file-column 与 --id-column 接受列标题或字母。默认优先匹配 STORED_FILE_NAME。分组表有 CTX_ID 时用它建立编号目录。
+输入表要有第一行表头。文件名须包括扩展名，精确区分大小写。建议把编号和文件名保存为文本，尤其是带前导零或超过 15 位的编号。
+
+四、核对预检查和归档结果
+
+Scanned 为扫描文件数，Matched 为匹配文件数、映射行数和目标文件夹数。一个文件可对应多行，一行也可能匹配到不同子目录中的同名文件。
+Not found 为未找到，Invalid 为无效记录，Conflicts 为目录冲突。预检查读取数据和临时排序，不移动附件、不写正式报表。
+apply 会重新检查并移动有效匹配的附件。部分记录有误时，其他有效记录仍会执行。
+
+同时有 FILE_CREATE_DATETIME 和 GC_CTX_TYPE_CD 时，程序自动按 年份/业务类型/编号 归档。
+时间支持常用 Excel 日期单元格、2025-12-31 23:59:59 和 2025-12-31-23.59.59.123456 等格式。两列同时缺少时按编号建单层目录，只缺其中一列时会提示修正。
+同一目标中的重名文件自动追加 _2、_3 等序号。单一目标优先采用同一文件系统的硬链接。多目标或跨文件系统时，程序复制后用 cmp 逐字节核对，全部目标成功后才移除该源文件。
+归档会遍历源目录的所有层级，跳过符号链接。含制表符或换行的源路径会中止扫描。目标目录和报表应放在源目录之外。
+
+采用 --result batch01.xlsx 时，正式执行生成以下三份文件。
+
+batch01_mapping_table.xlsx    用户对照表，仅有业务类型、业务编号、附件原名、服务器文件名、文件创建时间。
+batch01.xlsx                  内部结果表，仅包含所选工作表的值，以及 Mapping Status 和 Failure Reason 两列。
+batch01_log.csv               内部操作日志，包含实际源和目标路径。
+
+使用 --result batch01.csv 时，前两份文件改为 CSV。省略 --result 时，程序按时间和进程号自动命名，默认写在输入表旁，输入表在源目录中时写到目标目录。
+业务编号优先来自 BUSINESS_NUMBER，归档编号和用户看到的业务编号可能不同。原名按 ORIGINAL_FILE_NAME、UPLOADED_FILE_NAME、DISPLAY_FILE_NAME、FILE_NAME 的顺序取第一个非空值。
+对照表反映输入记录，保留重复、无效及未找到的行，跳过五项都为空的行。服务器文件名来自数据库，实际编号后缀以日志为准。对照表会在移动文件前写出，操作成功与否请看内部结果和日志。
+
+五、批量使用与排查
+
+• 检查命令结束状态时，紧接上一条命令运行 echo $? 。返回 0 表示程序正常完成，可能有未找到行。1 表示文件处理异常、移动失败或目录冲突，2 表示输入或参数错误。
+• 如果 XLSX 无法解析，请使用 UTF-8、逗号分隔的 CSV。请从 Excel 正常另存，直接修改文件名后缀无法转换格式。
+• 输入工作表以数据为主。程序读取公式已有的缓存值，输出为文本值，不保留公式、格式、图表或其他工作表。加密、带密码或结构特殊的文件建议先导出 CSV。CSV 在 Excel 中可通过“数据 → 从文本/CSV”导入，并将编号列指定为文本。
+• 批量预检查会在 TMPDIR（默认 /tmp）中展开选定工作表并排序。大型导出需给临时目录预留空间，Excel 共享字符串会占用内存。大批量建议优先从数据库直接导出 UTF-8 CSV，使用有充足空间的临时目录。可在单条命令前指定 TMPDIR，例如 TMPDIR=/data/tmp sh file-mapping.sh preview。
+• 正式运行期间保持输入文件和目录稳定。同一源目录及其上下级目录一次只运行一个归档任务。已有结果文件会阻止再次执行，确认上一批结果后再使用新的报表名。
+• 发生中断时，已归档附件会保留。先核对 CSV 操作日志、源和目标目录，避免重跑造成重复。若异常断电遗留源目录中的 .file-mapping.lock，请先由管理员确认任务已停止，再清理该空锁目录。
+• 新目录、报表及复制产生的文件默认仅运行账号可访问。同盘硬链接沿用原附件权限。按实际需要由管理员安排读取权限。
