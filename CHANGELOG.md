@@ -1,14 +1,12 @@
-# AIX 独立 Shell 版 · Excel 预检查修复
+# v1.4 · AIX 独立 Shell 版
+
+- 用 `sh file-mapping.sh --version` 核对脚本版本。`check` 和 `--help` 也会显示版本号。
+- 从本版起停止维护 Windows Python 版。主分支移除 Python 源码、依赖清单和构建脚本。历史版本继续保留，Java v1.3.2 及其 Shell 启动器不变。
 
 - 修正工作簿路径中的斜杠处理，解决部分 AIX 环境运行 `preview` 时出现的 `awk: 0602-521 [] imbalance` 错误。
 - 检测到 `unzip` 时，`sh file-mapping.sh check` 会用内置样例测试 Excel 读取程序。看到 `AWK XLSX reader: OK` 后，再执行 `sh file-mapping.sh preview` 核对实际数据。
 - 更新时只需替换 [file-mapping.sh](AIX-Shell-Standalone/file-mapping.sh)，保留原映射表和配置文件。详见[独立 Shell 使用指南](AIX-Shell-Standalone/README.md)。
-
-# AIX 独立 Shell 版
-
-- 新增 [独立脚本及中文使用指南](AIX-Shell-Standalone/README.md)。脚本通过系统命令完成匹配、预检查、归档和报表生成，无需 Java 或 JAR。
 - 支持 UTF-8 CSV 输入和输出。服务器具备 `unzip` 和 `zip` 时也可读写 Excel 工作簿。
-- 保留 Java v1.3.2、配套的 Shell 启动器及原有下载地址。
 
 # v1.3.2
 

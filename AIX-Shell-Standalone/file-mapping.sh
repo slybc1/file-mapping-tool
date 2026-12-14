@@ -1,5 +1,9 @@
 #!/bin/sh
 # File Mapping Tool for AIX. Run with sh. All mapping logic is in this file.
+version='File Mapping Tool v1.4 (AIX standalone Shell)'
+case ${1-} in
+    --version|-V) printf '%s\n' "$version"; exit 0 ;;
+esac
 umask 077
 LC_ALL=C
 export LC_ALL
@@ -12,9 +16,11 @@ cr=$(printf '\r')
 nl='
 '
 usage() {
+    printf '%s\n' "$version"
     cat <<'HELP'
 Usage: sh file-mapping.sh [check | preview | apply] [options]
-  check     List the available tools and default paths.
+  --version Print the release version and exit.
+  check     List commands and paths. Test the XLSX reader if unzip is present.
   preview   Count matches without moving attachments or writing reports.
   apply     Scan again, archive matching attachments and create reports.
   --excel FILE          map.xlsx, or map.csv if map.xlsx is absent
@@ -541,6 +547,7 @@ xlsx_to_csv() (
 )
 
 if [ "$mode" = check ]; then
+    printf '%s\n' "$version"
     printf 'Shell and basic commands: OK\nExcel/CSV: %s\nSource: %s\nTarget: %s\n' "$excel" "$source_dir" "$target"
     for tool in unzip zip; do
         if has "$tool"; then printf '%s: OK\n' "$tool"

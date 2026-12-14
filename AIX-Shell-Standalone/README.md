@@ -1,6 +1,6 @@
-# AIX 文件归档工具 · 独立 Shell 版
+# AIX 文件归档工具 · 独立 Shell 版 v1.4
 
-[下载 ZIP（脚本和中文说明）](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/FileMappingTool-AIX-Shell-Standalone.zip) · [查看脚本](file-mapping.sh) · [完整使用说明](使用说明.txt) · [Java v1.3.2](../AIX-Java/README.md)
+[下载 v1.4 ZIP（脚本和中文说明）](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.4/FileMappingTool-v1.4-AIX-Shell-Standalone.zip) · [查看脚本](file-mapping.sh) · [完整使用说明](使用说明.txt) · [Java v1.3.2](../AIX-Java/README.md)
 
 运行时只需上传 `file-mapping.sh`，无需 Java、JAR 或 Python。原来的 `run-file-mapping.sh` 仍用于启动 Java 版。**同一批附件只用一个版本执行归档。**
 
@@ -30,7 +30,13 @@ PM,PM-002,1002,Notes.txt,b02.txt,2026-01-01 00:00:00
 
 ## 2. 检查环境和目录
 
-进入 `test` 目录，执行这一条命令。
+从独立 Shell 旧版升级时，只需替换 `file-mapping.sh`，保留原来的映射表和配置。进入脚本目录，执行下面的命令，确认显示 `v1.4`。
+
+```sh
+sh file-mapping.sh --version
+```
+
+再检查系统命令和路径。
 
 ```sh
 sh file-mapping.sh check
