@@ -1,3 +1,9 @@
+# AIX 独立 Shell 版 · Excel 预检查修复
+
+- 修正工作簿路径中的斜杠处理，解决部分 AIX 环境运行 `preview` 时出现的 `awk: 0602-521 [] imbalance` 错误。
+- 检测到 `unzip` 时，`sh file-mapping.sh check` 会用内置样例测试 Excel 读取程序。看到 `AWK XLSX reader: OK` 后，再执行 `sh file-mapping.sh preview` 核对实际数据。
+- 更新时只需替换 [file-mapping.sh](AIX-Shell-Standalone/file-mapping.sh)，保留原映射表和配置文件。详见[独立 Shell 使用指南](AIX-Shell-Standalone/README.md)。
+
 # AIX 独立 Shell 版
 
 - 新增 [独立脚本及中文使用指南](AIX-Shell-Standalone/README.md)。脚本通过系统命令完成匹配、预检查、归档和报表生成，无需 Java 或 JAR。

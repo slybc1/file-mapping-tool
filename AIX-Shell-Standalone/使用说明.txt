@@ -23,7 +23,8 @@ temp/
 
 sh file-mapping.sh check
 
-看到 Shell and basic commands: OK 表示基本命令可用。下面两行分别显示 unzip 和 zip 的状态。
+看到 Shell and basic commands: OK 表示找到了基本命令。检查结果还会列出输入和输出路径，以及 unzip 和 zip 的状态。
+如果有 unzip，脚本还会用一小段内置数据试运行 Excel 读取程序。看到 AWK XLSX reader: OK 表示这项自检通过。实际工作表和附件在 preview 阶段检查。
 • 两个都是 OK 时，可直接读取 map.xlsx 并输出 Excel。
 • 有 unzip、缺 zip 时，可读取 Excel，默认输出 UTF-8 CSV。
 • 缺 unzip 时，在电脑上将 Excel 的目标工作表另存为 CSV UTF-8，再使用下文 CSV 命令。
@@ -87,7 +88,8 @@ batch01_log.csv               内部操作日志，包含实际源和目标路�
 五、批量使用与排查
 
 • 检查命令结束状态时，紧接上一条命令运行 echo $? 。返回 0 表示程序正常完成，可能有未找到行。1 表示文件处理异常、移动失败或目录冲突，2 表示输入或参数错误。
-• 如果 XLSX 无法解析，请使用 UTF-8、逗号分隔的 CSV。请从 Excel 正常另存，直接修改文件名后缀无法转换格式。
+• 旧版若显示 awk: 0602-521、[] imbalance 和 source line number is 92，请替换为本包的 file-mapping.sh 后重跑 check 和 preview。行号指的是脚本内的 awk 程序，无需删除 Excel 数据行。
+• 如果 XLSX 无法解析，可使用 UTF-8、逗号分隔的 CSV。请从 Excel 正常另存，直接修改文件名后缀无法转换格式。
 • 输入工作表以数据为主。程序读取公式已有的缓存值，输出为文本值，不保留公式、格式、图表或其他工作表。加密、带密码或结构特殊的文件建议先导出 CSV。CSV 在 Excel 中可通过“数据 → 从文本/CSV”导入，并将编号列指定为文本。
 • 批量预检查会在 TMPDIR（默认 /tmp）中展开选定工作表并排序。大型导出需给临时目录预留空间，Excel 共享字符串会占用内存。大批量建议优先从数据库直接导出 UTF-8 CSV，使用有充足空间的临时目录。可在单条命令前指定 TMPDIR，例如 TMPDIR=/data/tmp sh file-mapping.sh preview。
 • 正式运行期间保持输入文件和目录稳定。同一源目录及其上下级目录一次只运行一个归档任务。已有结果文件会阻止再次执行，确认上一批结果后再使用新的报表名。
