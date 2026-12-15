@@ -1,6 +1,6 @@
 #!/bin/sh
 # File Mapping Tool for AIX. Run with sh. All mapping logic is in this file.
-version='File Mapping Tool v1.4 (AIX standalone Shell)'
+version='File Mapping Tool v1.4.1 (AIX standalone Shell)'
 case ${1-} in
     --version|-V) printf '%s\n' "$version"; exit 0 ;;
 esac
@@ -20,7 +20,7 @@ usage() {
     cat <<'HELP'
 Usage: sh file-mapping.sh [check | preview | apply] [options]
   --version Print the release version and exit.
-  check     List commands and paths. Test the XLSX reader if unzip is present.
+  check     Check paths and commands. Test matching and Excel support on sample data.
   preview   Count matches without moving attachments or writing reports.
   apply     Scan again, archive matching attachments and create reports.
   --excel FILE          map.xlsx, or map.csv if map.xlsx is absent
@@ -167,7 +167,7 @@ xlsx_to_csv() (
         if LC_ALL=C XLSX_SHEET_NAME=${sheet:-} XLSX_BASE=${xlsx_book:-} \
             XLSX_SHEET_ID=${xlsx_sid:-} XLSX_EPOCH=${xlsx_epoch:-0} XLSX_TMP=$tmp \
             XLSX_ERROR=$xlsx_error awk -v mode="$1" '
-            BEGIN { RS = FS = "<"; csv_separator = ","; apostrophe = sprintf("%c", 39) }
+            BEGIN { RS = FS = "<"; apostrophe = sprintf("%c", 39) }
 
             function fail(message) {
                 error_file = ENVIRON["XLSX_ERROR"]
@@ -245,7 +245,7 @@ xlsx_to_csv() (
                     if (!match(input, /^[A-Za-z_][A-Za-z0-9_.:-]*/)) fail("invalid XML attribute name")
                     key = substr(input, 1, RLENGTH)
                     input = substr(input, RLENGTH + 1)
-                    if (!sub(/^[[:space:]]*=[[:space:]]*/, "", input) || key in attr) fail("invalid XML attribute")
+                    if (!sub(/^[[:space:]]*=[[:space:]]*/, "", input) || (key in attr)) fail("invalid XML attribute")
                     quote = substr(input, 1, 1)
                     if (quote != "\"" && quote != apostrophe) fail("unquoted XML attribute")
                     input = substr(input, 2)
@@ -345,13 +345,16 @@ xlsx_to_csv() (
                 column = 0
             }
 
-            function row_ended(i, field) {
+            function row_ended(i, field, delimiter) {
                 if (last_row == 0 && current_row != 1) fail("worksheet must start with a header row")
                 for (i = last_row + 1; i < current_row; i++) print "\"\""
+                # Keep comparisons outside printf arguments for traditional AIX awk.
+                delimiter = ""
                 for (i = 1; i <= column; i++) {
                     field = cells[i]
                     gsub(/"/, "\"\"", field)
-                    printf "%s\"%s\"", i == 1 ? "" : csv_separator, field
+                    printf "%s\"%s\"", delimiter, field
+                    delimiter = ","
                 }
                 if (!column) printf "\"\""
                 printf "\n"
@@ -514,6 +517,12 @@ xlsx_to_csv() (
         probe='<Relationships><Relationship Type="test/officeDocument" Target="./xl/workbook.xml"/></Relationships>'
         parsed=$(printf '%s\n' "$probe" | xlsx_parse package -) || exit 1
         [ "$parsed" = xl/workbook.xml ] || exit 1
+        # Exercise row_ended itself, including a missing middle cell and a quoted value.
+        sample='<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>a,&quot;b&quot;</t></is></c><c r="C1"><v>3</v></c></row><row r="2"><c r="B2"><v>2</v></c></row></sheetData></worksheet>'
+        actual=$(printf '%s\n' "$sample" | xlsx_parse csv -) || exit 1
+        expected='"a,""b""","","3"
+"","2"'
+        [ "$actual" = "$expected" ] || { printf '%s\n' 'Worksheet row test failed.' >&2; exit 1; }
         exit 0
     fi
 
@@ -545,85 +554,6 @@ xlsx_to_csv() (
     fi
     xlsx_parse csv "$@"
 )
-
-if [ "$mode" = check ]; then
-    printf '%s\n' "$version"
-    printf 'Shell and basic commands: OK\nExcel/CSV: %s\nSource: %s\nTarget: %s\n' "$excel" "$source_dir" "$target"
-    for tool in unzip zip; do
-        if has "$tool"; then printf '%s: OK\n' "$tool"
-        else printf '%s: missing (CSV mode available)\n' "$tool"; fi
-    done
-    if has unzip; then
-        xlsx_to_csv || die 1 'AWK XLSX reader: FAILED. Check the awk diagnostics above or use UTF-8 CSV.'
-        printf '%s\n' 'AWK XLSX reader: OK'
-    fi
-    printf '%s\n' 'Run preview to validate the input and scan the source.'
-    exit 0
-fi
-case $excel in
-    *.[xX][lL][sS][xX]) input_format=xlsx
-        has unzip || die 1 'XLSX input requires unzip. Export the worksheet as UTF-8 CSV and use --excel map.csv.' ;;
-    *.[cC][sS][vV]) input_format=csv
-        [ -z "$sheet" ] || die 2 'A CSV has no worksheets. Remove --sheet.' ;;
-    *) die 2 'Input must be .xlsx or UTF-8 .csv.' ;;
-esac
-[ -f "$excel" ] && [ -r "$excel" ] && [ ! -L "$excel" ] || die 1 "Missing, unreadable or linked workbook: $excel"
-excel_dir=$(physical_dir "$(dirname "$excel")") || exit 1
-excel=$excel_dir/${excel##*/}
-source_dir=$(physical_dir "$source_dir") || die 1 'Cannot open source directory.'
-target=$(future_dir "$target") || die 1 'Invalid target directory.'
-[ "$source_dir" != / ] || die 2 'Choose a specific source directory.'
-[ "$target" != / ] || die 2 'Choose a specific target directory.'
-case $target/ in "$source_dir/"*) die 2 'Target must be outside the source directory.' ;; esac
-if [ -z "$result" ]; then
-    report_dir=$excel_dir
-    case $excel in "$source_dir"/*) report_dir=$target ;; esac
-    output_format=$input_format
-    if [ "$output_format" = xlsx ] && ! has zip; then
-        output_format=csv
-        printf '%s\n' 'zip is unavailable. Reports will be UTF-8 CSV.' >&2
-    fi
-    result=$report_dir/file-mapping-result-$(date '+%Y%m%d-%H%M%S')-$$.$output_format
-else
-    report_dir=$(future_dir "$(dirname "$result")") || die 2 'Invalid result directory.'
-    result=$report_dir/${result##*/}
-fi
-case $result in
-    *.[cC][sS][vV]) output_format=csv ;;
-    *.[xX][lL][sS][xX]) output_format=xlsx
-        has zip || die 1 'XLSX output requires zip. Specify --result batch01.csv for CSV output.' ;;
-    *) die 2 'Result must end in .csv or .xlsx.' ;;
-esac
-case $result in "$source_dir"/*) die 2 'Result files must be outside the source directory.' ;; esac
-stem=${result%.*}
-mapping=${stem}_mapping_table.$output_format
-log=${stem}_log.csv
-for path in "$result" "$mapping" "$log"; do
-    [ "$path" != "$excel" ] || die 2 'Report path conflicts with the input.'
-    if [ "$mode" = apply ] && exists "$path"; then die 1 "Output already exists: $path"; fi
-done
-printf 'Mode: %s\nInput: %s\nSource: %s\nTarget: %s\nResult: %s\n' "$mode" "$excel" "$source_dir" "$target" "$result"
-
-tmp_root=$(physical_dir "${TMPDIR:-/tmp}") || die 1 'Cannot open temporary directory.'
-case $tmp_root/ in "$source_dir/"*) die 2 'Choose a TMPDIR outside the source directory.' ;; esac
-tmp=$tmp_root/file-mapping.$$
-mkdir "$tmp" || die 1 'Cannot create private temporary directory. Check TMPDIR and free space.'
-lock=
-stage=
-cleanup() {
-    if [ -n "$lock" ]; then rmdir "$lock" 2>/dev/null || :; fi
-    if [ -n "$stage" ]; then rm -rf "$stage"; fi
-    rm -rf "$tmp"
-}
-trap cleanup 0
-trap 'exit 1' HUP INT TERM
-TMPDIR=$tmp
-export TMPDIR
-if [ "$mode" = apply ]; then
-    mkdir "$source_dir/.file-mapping.lock" 2>/dev/null ||
-        die 1 'Source is not writable or an archive job is already running (.file-mapping.lock).'
-    lock=$source_dir/.file-mapping.lock
-fi
 
 # Convert quoted UTF-8 CSV into a single-sheet XLSX. The caller provides a
 # private $tmp and controls publication of the output path.
@@ -746,7 +676,7 @@ XML
             if (length(value) > 98301)
                 fail("cell exceeds the Excel text limit")
         }
-        function write_cell(    code_units) {
+        function write_cell(    code_units, style_attr) {
             if (++col > 16384)
                 fail("row exceeds the Excel column limit")
             if (length(value) > 32767) {
@@ -758,8 +688,9 @@ XML
             }
             if (!(col in names))
                 names[col] = column_name(col)
-            printf "<c r=\"%s%d\" t=\"inlineStr\"%s><is><t xml:space=\"preserve\">%s</t></is></c>\n", \
-                names[col], row, (row == 1 ? " s=\"1\"" : ""), escaped_text(value)
+            style_attr = ""
+            if (row == 1) style_attr = " s=\"1\""
+            printf "<c r=\"%s%d\" t=\"inlineStr\"%s><is><t xml:space=\"preserve\">%s</t></is></c>\n", names[col], row, style_attr, escaped_text(value)
             value = ""
         }
         BEGIN {
@@ -1066,11 +997,15 @@ prepare_rules() {
     FM_DIR=$tmp awk -F '\t' '
         BEGIN { early=ENVIRON["FM_DIR"] "/early" }
         FILENAME==ARGV[1] { conflict[$0]=1; next }
-        ("g"$1 in conflict || "d"$3 in conflict) {
-            print $6 "\tMapping conflict\tFolders differ only by case." >> early
-            next
+        {
+            group_key="g" $1
+            folder_key="d" $3
+            if ((group_key in conflict) || (folder_key in conflict)) {
+                print $6 "\tMapping conflict\tFolders differ only by case." >> early
+                next
+            }
+            print $5 "\t" $4 "\t" $6
         }
-        {print $5 "\t" $4 "\t" $6}
     ' "$tmp/ambiguous" "$tmp/by-folder" > "$tmp/by-name" || return 1
     sort -t "$tab" -k1,1 -k2,2 "$tmp/by-name" > "$tmp/rules"
 }
@@ -1294,6 +1229,124 @@ publish_report() {
     [ -f "$3" ] && [ ! -L "$3" ] || return 1
     rm -f "$ready"
 }
+
+# Probe the real AWK programs on private sample data. Never scan a user's
+# source directory, create an archive lock, or call archive_files here.
+check_pipeline() (
+    root=$(physical_dir "${TMPDIR:-/tmp}") || die 1 'Cannot open temporary directory.'
+    tmp=$root/file-mapping-check.$$
+    mkdir "$tmp" || die 1 'Cannot create a private folder for the self-test.'
+    trap 'rm -rf "$tmp"' 0
+    trap 'exit 1' HUP INT TERM
+    TMPDIR=$tmp
+    export TMPDIR
+    file_column=
+    id_column=
+    sheet=
+    # Ask the planners for output records, all restricted to the sample folder.
+    mode=apply
+    printf '%s\n' 'GC_CTX_TYPE_CD,CTX_ID,STORED_FILE_NAME,FILE_CREATE_DATETIME' \
+        'WO,1001,example.pdf,2025-01-01 00:00:00' > "$tmp/input.csv" || exit 1
+    for part in early valid actions bindings folders failures; do
+        : > "$tmp/$part" || exit 1
+    done
+    read_records || die 1 'Check failed while parsing a sample row.'
+    prepare_rules || die 1 'Check failed while preparing sample rules.'
+    printf 'example.pdf\t%s/example.pdf\n' "$tmp" > "$tmp/sources" || exit 1
+    match_files > "$tmp/counts" || die 1 'Check failed while matching sample names.'
+    [ -s "$tmp/actions" ] || die 1 'A known sample file did not match.'
+    build_result || die 1 'Check failed while creating a sample result.'
+    IFS= read -r outcome < "$tmp/status" || exit 1
+    [ "$outcome" = "2${tab}Mapped${tab}" ] || die 1 'The sample row has the wrong status.'
+    if has zip && has unzip; then
+        excel=$tmp/sample.xlsx
+        csv_to_xlsx "$tmp/mapping.csv" "$excel" 'Mapping Table' || die 1 'Excel write check failed.'
+        mode=preview
+        xlsx_to_csv > "$tmp/reread.csv" || die 1 'Cannot reopen the sample Excel report.'
+        { printf '\357\273\277'; cat "$tmp/reread.csv"; } > "$tmp/actual.csv" || exit 1
+        cmp -s "$tmp/mapping.csv" "$tmp/actual.csv" || die 1 'The Excel sample changed during the test.'
+    fi
+)
+
+if [ "$mode" = check ]; then
+    printf '%s\n' "$version"
+    printf 'Shell and basic commands: OK\nExcel/CSV: %s\nSource: %s\nTarget: %s\n' "$excel" "$source_dir" "$target"
+    for tool in unzip zip; do
+        if has "$tool"; then printf '%s: OK\n' "$tool"
+        else printf '%s: missing (CSV mode available)\n' "$tool"; fi
+    done
+    if has unzip; then
+        xlsx_to_csv || die 1 'AWK XLSX reader: FAILED. Check the awk diagnostics above or use UTF-8 CSV.'
+        printf '%s\n' 'AWK XLSX reader: OK'
+    fi
+    check_pipeline || die 1 'Check failed. Stop here.'
+    printf '%s\n' 'Check passed. Run preview to check your files.'
+    exit 0
+fi
+case $excel in
+    *.[xX][lL][sS][xX]) input_format=xlsx
+        has unzip || die 1 'XLSX input requires unzip. Export the worksheet as UTF-8 CSV and use --excel map.csv.' ;;
+    *.[cC][sS][vV]) input_format=csv
+        [ -z "$sheet" ] || die 2 'A CSV has no worksheets. Remove --sheet.' ;;
+    *) die 2 'Input must be .xlsx or UTF-8 .csv.' ;;
+esac
+[ -f "$excel" ] && [ -r "$excel" ] && [ ! -L "$excel" ] || die 1 "Missing, unreadable or linked workbook: $excel"
+excel_dir=$(physical_dir "$(dirname "$excel")") || exit 1
+excel=$excel_dir/${excel##*/}
+source_dir=$(physical_dir "$source_dir") || die 1 'Cannot open source directory.'
+target=$(future_dir "$target") || die 1 'Invalid target directory.'
+[ "$source_dir" != / ] || die 2 'Choose a specific source directory.'
+[ "$target" != / ] || die 2 'Choose a specific target directory.'
+case $target/ in "$source_dir/"*) die 2 'Target must be outside the source directory.' ;; esac
+if [ -z "$result" ]; then
+    report_dir=$excel_dir
+    case $excel in "$source_dir"/*) report_dir=$target ;; esac
+    output_format=$input_format
+    if [ "$output_format" = xlsx ] && ! has zip; then
+        output_format=csv
+        printf '%s\n' 'zip is unavailable. Reports will be UTF-8 CSV.' >&2
+    fi
+    result=$report_dir/file-mapping-result-$(date '+%Y%m%d-%H%M%S')-$$.$output_format
+else
+    report_dir=$(future_dir "$(dirname "$result")") || die 2 'Invalid result directory.'
+    result=$report_dir/${result##*/}
+fi
+case $result in
+    *.[cC][sS][vV]) output_format=csv ;;
+    *.[xX][lL][sS][xX]) output_format=xlsx
+        has zip || die 1 'XLSX output requires zip. Specify --result batch01.csv for CSV output.' ;;
+    *) die 2 'Result must end in .csv or .xlsx.' ;;
+esac
+case $result in "$source_dir"/*) die 2 'Result files must be outside the source directory.' ;; esac
+stem=${result%.*}
+mapping=${stem}_mapping_table.$output_format
+log=${stem}_log.csv
+for path in "$result" "$mapping" "$log"; do
+    [ "$path" != "$excel" ] || die 2 'Report path conflicts with the input.'
+    if [ "$mode" = apply ] && exists "$path"; then die 1 "Output already exists: $path"; fi
+done
+printf 'Mode: %s\nInput: %s\nSource: %s\nTarget: %s\nResult: %s\n' "$mode" "$excel" "$source_dir" "$target" "$result"
+
+tmp_root=$(physical_dir "${TMPDIR:-/tmp}") || die 1 'Cannot open temporary directory.'
+case $tmp_root/ in "$source_dir/"*) die 2 'Choose a TMPDIR outside the source directory.' ;; esac
+tmp=$tmp_root/file-mapping.$$
+mkdir "$tmp" || die 1 'Cannot create private temporary directory. Check TMPDIR and free space.'
+lock=
+stage=
+cleanup() {
+    if [ -n "$lock" ]; then rmdir "$lock" 2>/dev/null || :; fi
+    if [ -n "$stage" ]; then rm -rf "$stage"; fi
+    rm -rf "$tmp"
+}
+trap cleanup 0
+trap 'exit 1' HUP INT TERM
+TMPDIR=$tmp
+export TMPDIR
+if [ "$mode" = apply ]; then
+    mkdir "$source_dir/.file-mapping.lock" 2>/dev/null ||
+        die 1 'Source is not writable or an archive job is already running (.file-mapping.lock).'
+    lock=$source_dir/.file-mapping.lock
+fi
 
 if [ "$input_format" = xlsx ]; then
     xlsx_to_csv > "$tmp/input.csv" || die 1 'Cannot read the selected worksheet. Try a UTF-8 CSV export.'

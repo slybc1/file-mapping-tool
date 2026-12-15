@@ -1,30 +1,19 @@
-# 文件匹配与分类工具 v1.4
+# 文件匹配与分类工具 v1.4.1
 
 在 AIX 上按映射表归档附件。工具递归扫描源目录及所有子目录，按完整文件名精确匹配并区分大小写。先用 `preview` 核对路径和数量，再用 `apply` 移动成功匹配的附件。
 
-**[下载独立 Shell v1.4（ZIP，含中文说明）](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.4/FileMappingTool-v1.4-AIX-Shell-Standalone.zip)** · [使用指南](AIX-Shell-Standalone/README.md) · [更新记录](CHANGELOG.md)
+**[下载独立 Shell v1.4.1（ZIP，含中文说明）](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.4.1/FileMappingTool-v1.4.1-AIX-Shell-Standalone.zip)** · [四步使用说明](AIX-Shell-Standalone/README.md) · [更新记录](CHANGELOG.md)
 
 ## 在 AIX 上运行独立 Shell 版
 
-解压后把 `file-mapping.sh` 和映射表 `map.xlsx` 或 `map.csv` 放在同一个目录。升级时只需替换脚本。请保留原始表格和已有配置，首次使用时建议用附件副本测试。
+如果 v1.4 在读取 Excel 时提示 `row_ended` 第 186 行语法错误，请换成 v1.4.1。保留原来的表格和配置，只替换 `file-mapping.sh`。
 
-进入脚本目录后，先查看版本，再检查环境。确认版本为 `v1.4`，输入表和目录正确后执行预检查。
+1. 把脚本和 `map.xlsx` 或 `map.csv` 放进同一个文件夹，在终端进入这个文件夹。首次测试请用附件副本。
+2. 运行 `sh file-mapping.sh check`。确认第一行有 `v1.4.1`，最后一行有 `Check passed.`。
+3. 运行 `sh file-mapping.sh preview`。核对源目录、目标目录和匹配数量。**只想检查就停在这里。**
+4. 确认要移动附件后，运行一次 `sh file-mapping.sh apply`。中断后先查看操作日志。
 
-```sh
-sh file-mapping.sh --version
-sh file-mapping.sh check
-sh file-mapping.sh preview
-```
-
-- 默认从脚本目录的 `../test1` 搜索附件，目标目录是 `../testresult`。可以使用 `--source` 和 `--target` 指定其他路径。
-- UTF-8 CSV 模式仅需系统命令。读取 Excel 需要 `unzip`，输出 Excel 需要 `zip`。有 `unzip` 时，`check` 会试运行 Excel 读取程序，通过后显示 `AWK XLSX reader: OK`。
-- v1.4 修正了旧版在部分 AIX 环境下读取 Excel 时出现的 `awk: 0602-521 [] imbalance` 错误。请用预检查核对实际工作表。
-
-**确认预检查结果后再执行以下命令。** 这一步会移动匹配的附件。同一批附件只用一个版本执行。
-
-```sh
-sh file-mapping.sh apply
-```
+默认在 `../test1` 中查找文件，整理后放在 `../testresult`。读取 Excel 需要 `unzip`，输出 Excel 需要 `zip`。UTF-8 CSV 模式仅需系统命令。
 
 ## 归档规则和报表
 

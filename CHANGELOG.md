@@ -1,3 +1,9 @@
+# v1.4.1 · AIX 独立 Shell 版
+
+- 修复部分 AIX 环境下 `awk` 在 `row_ended` 第 186 行报语法错误的问题。脚本先确定分隔符，再交给 `printf` 输出。
+- `check` 使用内置样例测试文件名匹配和结果生成。有 `unzip` 时测试 Excel 读取，有 `zip` 和 `unzip` 时还会写出并重读示例报表。
+- [下载 v1.4.1](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.4.1/FileMappingTool-v1.4.1-AIX-Shell-Standalone.zip) 后只需替换脚本，按[四步说明](AIX-Shell-Standalone/README.md)操作。原有表格和配置可以继续使用。
+
 # v1.4 · AIX 独立 Shell 版
 
 - 用 `sh file-mapping.sh --version` 核对脚本版本。`check` 和 `--help` 也会显示版本号。
