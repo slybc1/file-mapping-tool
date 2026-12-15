@@ -1,3 +1,11 @@
+# v1.5 · AIX 独立 Shell 版
+
+- 修复 AIX 连续写两份 XLSX 时无法删除当前工作目录的问题。现在先退出打包目录再清理。写 Excel 前会用样例连续生成两份表，具备 unzip 时重新读取并核对。
+- 用户表改用六列英文表头。F 列 `remark` 在归档完成后写入 `mapped` 或具体原因。用户表与内部结果、操作日志使用同一批转移结果。
+- 新增 `report --log`，使用原始输入表和对应批次的旧日志补出两份报表，不移动附件。旧日志没有记录的行会标明未记录转移。
+- [下载 v1.5](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.5/FileMappingTool-v1.5-AIX-Shell-Standalone.zip)，内含脚本、[mapping.config](AIX-Shell-Standalone/mapping.config) 和[使用说明](AIX-Shell-Standalone/README.md)。仍兼容旧的 `mapping.conf`。
+- 后续只维护独立 Shell。保留 Java 和依赖 JAR 的历史版本。
+
 # v1.4.1 · AIX 独立 Shell 版
 
 - 修复部分 AIX 环境下 `awk` 在 `row_ended` 第 186 行报语法错误的问题。脚本先确定分隔符，再交给 `printf` 输出。

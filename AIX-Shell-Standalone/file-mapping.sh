@@ -1,6 +1,6 @@
 #!/bin/sh
 # File Mapping Tool for AIX. Run with sh. All mapping logic is in this file.
-version='File Mapping Tool v1.4.1 (AIX standalone Shell)'
+version='File Mapping Tool v1.5 (AIX standalone Shell)'
 case ${1-} in
     --version|-V) printf '%s\n' "$version"; exit 0 ;;
 esac
@@ -18,11 +18,13 @@ nl='
 usage() {
     printf '%s\n' "$version"
     cat <<'HELP'
-Usage: sh file-mapping.sh [check | preview | apply] [options]
+Usage: sh file-mapping.sh [check | preview | apply | report] [options]
   --version Print the release version and exit.
   check     Check paths and commands. Test matching and Excel support on sample data.
   preview   Count matches without moving attachments or writing reports.
   apply     Scan again, archive matching attachments and create reports.
+  report    Rebuild reports from the original table and --log. No transfers.
+  --log FILE            original *_log.csv (required for report only)
   --excel FILE          map.xlsx, or map.csv if map.xlsx is absent
   --source DIR          ../test1, including subdirectories
   --target DIR          ../testresult, outside source
@@ -30,7 +32,7 @@ Usage: sh file-mapping.sh [check | preview | apply] [options]
   --sheet NAME          XLSX only, first worksheet by default
   --file-column COLUMN  server filename header or Excel letter, e.g. R
   --id-column COLUMN    identifier header or letter if CTX_ID is absent
-Defaults and optional mapping.conf settings are relative to the script.
+Paths in mapping.config are relative to the script. Older mapping.conf is supported.
 Command-line paths are relative to the current directory.
 XLSX input needs unzip. XLSX output needs zip. CSV uses standard commands.
 HELP
@@ -87,7 +89,7 @@ here=$(physical_dir .) || exit 1
 mode=preview
 case ${1-} in
     help|-h|--help) usage; exit 0 ;;
-    check|preview|apply) mode=$1; shift ;;
+    check|preview|apply|report) mode=$1; shift ;;
     ''|--*) ;;
     *) die 2 'Unknown command. Run sh file-mapping.sh --help.' ;;
 esac
@@ -99,13 +101,23 @@ sheet=
 file_column=
 id_column=
 result=
-config=$script_dir/mapping.conf
+history_log=
+legacy_config=$script_dir/mapping.conf
+config=$script_dir/mapping.config
+if [ ! -f "$config" ]; then
+    config=$legacy_config
+elif [ -f "$legacy_config" ]; then
+    printf '%s\n' 'Using mapping.config. The older mapping.conf is ignored.' >&2
+fi
 if [ -f "$config" ]; then
     [ -r "$config" ] || die 1 "Cannot read $config"
+    bom=$(printf '\357\273\277')
     while IFS= read -r setting || [ -n "$setting" ]; do
+        setting=${setting#"$bom"}
         setting=${setting%"$cr"}
         case $setting in
             ''|'#'*|JAVA_CMD=*) ;;
+            EXCEL=) ;;  # Empty selects map.xlsx, or map.csv if Excel is absent.
             EXCEL=*) excel=${setting#*=} ;;
             SOURCE=*) source_dir=${setting#*=} ;;
             TARGET=*) target=${setting#*=} ;;
@@ -121,8 +133,8 @@ seen=' '
 while [ "$#" -gt 0 ]; do
     case $1 in
         --help|-h) usage; exit 0 ;;
-        --excel|--source|--target|--result|--sheet|--id-column|--file-column) ;;
-        *) die 2 "Unexpected option $1. Use preview or apply as the command." ;;
+        --excel|--source|--target|--result|--sheet|--id-column|--file-column|--log) ;;
+        *) die 2 "Unexpected option $1. See sh file-mapping.sh --help." ;;
     esac
     case $seen in *" $1 "*) die 2 "Repeated option: $1" ;; esac
     seen="$seen$1 "
@@ -134,12 +146,21 @@ while [ "$#" -gt 0 ]; do
         --source) source_dir=$path ;;
         --target) target=$path ;;
         --result) result=$path ;;
+        --log) history_log=$path ;;
         --sheet) sheet=$2 ;;
         --file-column) file_column=$2 ;;
         --id-column) id_column=$2 ;;
     esac
     shift 2
 done
+
+if [ "$mode" = report ]; then
+    [ -n "$history_log" ] || die 2 'Specify the original operation log: report --log FILE_log.csv'
+    [ -f "$history_log" ] && [ -r "$history_log" ] && [ ! -L "$history_log" ] ||
+        die 2 "Cannot read original operation log: $history_log"
+elif [ -n "$history_log" ]; then
+    die 2 '--log is only valid with report. No attachments were moved.'
+fi
 
 for tool in awk find sort mkdir rmdir dirname ln cat cmp date rm mv sh; do
     has "$tool" || die 1 "Missing command: $tool"
@@ -577,9 +598,25 @@ csv_to_xlsx() (
     unset ZIP ZIPOPT ZIP_OPTS
     LC_ALL=C
     export LC_ALL
-    (umask 077; mkdir "$writer_dir") || exit 1
-    trap 'rm -rf "$writer_dir"' 0
+    umask 077
+    if [ -e "$writer_output" ] || [ -L "$writer_output" ]; then
+        printf '%s\n' "XLSX output already exists: $writer_output" >&2
+        exit 1
+    fi
+    mkdir "$writer_dir" || exit 1
+    writer_cleanup() {
+        writer_status=$?
+        trap - 0 HUP INT TERM
+        if ! rm -rf "$writer_dir"; then
+            printf '%s\n' "Cannot clean XLSX work directory: $writer_dir" >&2
+            writer_status=1
+        fi
+        exit "$writer_status"
+    }
+    trap writer_cleanup 0
     trap 'exit 1' HUP INT TERM
+    # Keep the cleanup shell outside the directory. AIX cannot remove its cwd.
+    (
     mkdir -p "$writer_dir/_rels" "$writer_dir/xl/_rels" "$writer_dir/xl/worksheets" || exit 1
     cd "$writer_dir" || exit 1
 
@@ -627,9 +664,10 @@ XML
   </fills>
   <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="2">
+  <cellXfs count="3">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>
@@ -690,6 +728,7 @@ XML
                 names[col] = column_name(col)
             style_attr = ""
             if (row == 1) style_attr = " s=\"1\""
+            else if (sheet == "Mapping Table" && col == 6) style_attr = " s=\"2\""
             printf "<c r=\"%s%d\" t=\"inlineStr\"%s><is><t xml:space=\"preserve\">%s</t></is></c>\n", names[col], row, style_attr, escaped_text(value)
             value = ""
         }
@@ -704,10 +743,11 @@ XML
             print "<sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/><selection pane=\"bottomLeft\" activeCell=\"A2\" sqref=\"A2\"/></sheetView></sheetViews>"
             print "<sheetFormatPr defaultColWidth=\"22\" defaultRowHeight=\"15\"/>"
             if (sheet == "Mapping Table") {
-                print "<cols><col min=\"1\" max=\"1\" width=\"14\" customWidth=\"1\"/>"
-                print "<col min=\"2\" max=\"2\" width=\"22\" customWidth=\"1\"/>"
-                print "<col min=\"3\" max=\"4\" width=\"42\" customWidth=\"1\"/>"
-                print "<col min=\"5\" max=\"5\" width=\"30\" customWidth=\"1\"/></cols>"
+                print "<cols><col min=\"1\" max=\"1\" width=\"19\" customWidth=\"1\"/>"
+                print "<col min=\"2\" max=\"2\" width=\"24\" customWidth=\"1\"/>"
+                print "<col min=\"3\" max=\"4\" width=\"45\" customWidth=\"1\"/>"
+                print "<col min=\"5\" max=\"5\" width=\"30\" customWidth=\"1\"/>"
+                print "<col min=\"6\" max=\"6\" width=\"72\" customWidth=\"1\"/></cols>"
             }
             print "<sheetData>"
         }
@@ -745,8 +785,8 @@ XML
                 write_cell()
                 in_field = 0
                 if (following == "") {
-                    if (sheet == "Mapping Table" && col != 5)
-                        fail("the mapping table requires exactly five fields per row")
+                    if (sheet == "Mapping Table" && col != 6)
+                        fail("the mapping table requires exactly six fields per row")
                     if (col > widest)
                         widest = col
                     print "</row>"
@@ -775,13 +815,26 @@ XML
 
     zip -q -X book.xlsx '[Content_Types].xml' _rels/.rels xl/workbook.xml \
         xl/_rels/workbook.xml.rels xl/styles.xml xl/worksheets/sheet1.xml || exit 1
-    mv -f book.xlsx "$writer_output"
+    ) || exit 1
+
+    if [ -e "$writer_output" ] || [ -L "$writer_output" ]; then
+        printf '%s\n' "XLSX output already exists: $writer_output" >&2
+        exit 1
+    fi
+    if ! ln "$writer_dir/book.xlsx" "$writer_output" 2>/dev/null; then
+        if [ -e "$writer_output" ] || [ -L "$writer_output" ] ||
+            ! copy_new "$writer_dir/book.xlsx" "$writer_output"; then
+            printf '%s\n' "Cannot publish XLSX output: $writer_output" >&2
+            exit 1
+        fi
+    fi
+    [ -f "$writer_output" ] && [ ! -L "$writer_output" ] || exit 1
 )
 
 # Parse UTF-8 CSV once. The work files used for sorting contain only validated
 # path components and row numbers. Original free text stays in the CSV files.
 read_records() {
-    FM_DIR=$tmp FM_NAME=$file_column FM_ID=$id_column FM_MODE=$mode awk '
+    FM_DIR=$tmp FM_NAME=$file_column FM_ID=$id_column FM_MODE=$mode FM_LOG_DEPTH=$1 awk '
     function fail(msg) {
         print "Input error near line " NR ": " msg > err
         bad=1
@@ -902,7 +955,39 @@ read_records() {
                v !~ /[[:cntrl:]<>:"|?*]/ &&
                toupper(v) !~ /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/
     }
-    function write_row(    i,v,original,number,server,record) {
+    # Historical logs have no row ID. Use the exact source filename and the
+    # relative year/type/ID (or just ID) from the actual destination, so the
+    # log and table can be read together on a different machine.
+    function event(    dir,pieces,parts,i,msg) {
+        if (n!=7) fail("expected a seven-column operation log")
+        if (row==1) {
+            if (cell[1]!="Time" || cell[2]!="Identifier" || cell[3]!="File Name" ||
+                cell[4]!="Source" || cell[5]!="Destination" || cell[6]!="Status" ||
+                cell[7]!="Reason") fail("wrong log headers")
+            return
+        }
+        if (!component(cell[3]) || (cell[6]!="Mapped" && cell[6]!="Move failed"))
+            fail("invalid log filename or status")
+        msg=cell[7]
+        gsub(/[\t\r\n]/," ",msg)
+        if (cell[6]=="Move failed" && msg=="") msg="No failure detail in the operation log."
+        if (cell[5]=="" && cell[2]=="" && cell[6]=="Move failed") {
+            # A source deletion failure is logged without a destination.
+            print cell[3] "\t\tMove failed\t" msg
+            return
+        }
+        pieces=split(cell[5],parts,"/")
+        if (pieces<=depth || parts[pieces]=="" || ("d" parts[pieces-1])!=("d" cell[2]))
+            fail("invalid log destination or identifier")
+        dir=""
+        for (i=pieces-depth; i<pieces; i++) {
+            if (!component(parts[i])) fail("invalid destination folder in log")
+            if (dir!="") dir=dir "/"
+            dir=dir parts[i]
+        }
+        print cell[3] "\t" dir "\t" cell[6] "\t" msg
+    }
+    function write_row(    i,v,original,number,server,record,projection) {
         record=""
         for (i=1;i<=width;i++) {
             v=i<=n ? cell[i] : ""
@@ -910,27 +995,37 @@ read_records() {
         }
         if (row==1) {
             print bom record ",\"Mapping Status\",\"Failure Reason\"" > raw
-            print bom "\"业务类型\",\"业务编号\",\"附件原名\",\"服务器文件名\",\"文件创建时间\"" > user
+            if (recover) {
+                if (dt) print "3" > layout
+                else print "1" > layout
+            }
             return
         }
         # Use a single physical line per record in the temporary result file.
         gsub(/%/,"%25",record)
         gsub(/\n/,"%0A",record)
-        print row "\t" record > raw
         original=pick(orig)
         if (original=="") original=pick(uploaded)
         if (original=="") original=pick(display)
         if (original=="") original=pick(generic)
         number=pick(num); server=pick(stored)
-        if (kind!="" || number!="" || original!="" || server!="" || stamp!="")
-            print quote(kind) "," quote(number) "," quote(original) "," quote(server) "," quote(stamp) > user
+        if (kind!="" || number!="" || original!="" || server!="" || stamp!="" || ident!="" || name!="") {
+            projection=quote(kind) "," quote(number) "," quote(original) "," quote(server) "," quote(stamp)
+            gsub(/%/,"%25",projection)
+            gsub(/\n/,"%0A",projection)
+            gsub(/\t/,"%09",projection)
+        }
+        # Join by input row number after delivery. Do not collapse repeated rows.
+        print row "\t" projection "\t" record > raw
     }
     BEGIN {
         FS="\n"
         root=ENVIRON["FM_DIR"]
-        err=root "/error"; raw=root "/raw"; user=root "/mapping.csv"
+        err=root "/error"; raw=root "/raw"; layout=root "/layout"
         invalid=root "/early"; valid=root "/valid"
-        apply=(ENVIRON["FM_MODE"]=="apply")
+        recover=(ENVIRON["FM_MODE"]=="report")
+        apply=(ENVIRON["FM_MODE"]=="apply" || recover)
+        depth=ENVIRON["FM_LOG_DEPTH"]+0
         bom=sprintf("%c%c%c",239,187,191)
         split("31 28 31 30 31 30 31 31 30 31 30 31",days," ")
     }
@@ -940,6 +1035,7 @@ read_records() {
         sub(/\r$/,"",line)
         parse(line)
         row++
+        if (depth) { event(); next }
         if (row==1) {
             headers()
             if (apply) write_row()
@@ -949,7 +1045,8 @@ read_records() {
         if (n>width) fail("more data fields than headers")
         ident=pick(id); name=pick(fn); stamp=pick(dt); kind=pick(typ)
         if (apply) write_row()
-        if (ident=="" && name=="" && stamp=="" && kind=="") next
+        if (ident=="" && name=="" && stamp=="" && kind=="" && pick(num)=="" &&
+            pick(orig)=="" && pick(uploaded)=="" && pick(display)=="" && pick(generic)=="" && pick(stored)=="") next
         year=dt ? yearOf(stamp) : ""
         problem=""
         if (!component(ident)) problem="Invalid or blank identifier."
@@ -966,24 +1063,80 @@ read_records() {
     }
     END {
         if (!bad && row<1) fail("empty input")
-    }' "$tmp/input.csv"
+    }' "${2:-$tmp/input.csv}"
 }
 
 # find passes batches as arguments. Reject control characters before making TSV,
 # so even a file with a line break can never produce a second, invented path.
 scan_files() {
     find "$source_dir" -type f -exec sh -c '
-        excluded=$1; input=$2; script=$3; config=$4; tab=$5; cr=$6; nl=$7
-        shift 7
+        excluded=$1; input=$2; script=$3; config=$4; tab=$5; cr=$6; nl=$7; legacy=$8
+        shift 8
         for file do
             case $file in
-                "$excluded"/*|"$input"|"$script"|"$config") continue ;;
+                "$excluded"/*|"$input"|"$script"|"$config"|"$legacy") continue ;;
                 *"$tab"*|*"$cr"*|*"$nl"*) echo "A source path contains a tab or line break." >&2; exit 1 ;;
             esac
             printf "%s\t%s\n" "${file##*/}" "$file" || exit 1
         done
-    ' sh "$tmp" "$excel" "$script_path" "$config" "$tab" "$cr" "$nl" {} + > "$tmp/files" || return 1
+    ' sh "$tmp" "$excel" "$script_path" "$config" "$tab" "$cr" "$nl" "$legacy_config" {} + > "$tmp/files" || return 1
     sort -t "$tab" -k1,1 -k2,2 "$tmp/files" > "$tmp/sources"
+}
+
+# Replay only what the operator supplied. Merge sorted records in bounded
+# memory. A failed delivery to one folder must not spoil a different folder.
+recover_records() {
+    IFS= read -r log_depth < "$tmp/layout" || return 1
+    case $log_depth in 1|3) ;; *) return 1 ;; esac
+    if ! read_records "$log_depth" "$history_log" > "$tmp/events"; then
+        if [ -s "$tmp/error" ]; then cat "$tmp/error" >&2; fi
+        return 1
+    fi
+    sort -t "$tab" -k1,1 -k2,2 "$tmp/events" > "$tmp/replay" || return 1
+    FM_DIR=$tmp awk -F '\t' '
+        function advance(    line,rc) {
+            rc=(getline line < events)
+            if (rc<0) { broken=1; exit 1 }
+            if (!rc) { key=""; return }
+            split(line,data,"\t")
+            key="f" data[1] "\t" data[2]
+        }
+        BEGIN {
+            events=ENVIRON["FM_DIR"] "/replay"
+            advance()
+        }
+        {
+            filename="f" $1
+            pair=filename "\t" $2
+            if (pair!=previous) {
+                if (filename!=previous_file) {
+                    cleanup_failure=""
+                    while (key==filename "\t") {
+                        cleanup_failure=data[4]
+                        advance()
+                    }
+                    previous_file=filename
+                }
+                if (key!="" && key<pair) { broken=1; exit 1 }
+                state="Not found"
+                reason="Not found in the selected log. No transfer recorded for this file and folder."
+                while (key==pair) {
+                    if (data[3]=="Move failed") {
+                        state="Move failed"; reason=data[4]
+                    } else if (state!="Move failed") {
+                        state="Mapped"; reason=""
+                    }
+                    advance()
+                }
+                if (cleanup_failure!="" && state=="Mapped") {
+                    state="Move failed"; reason=cleanup_failure
+                }
+                previous=pair
+            }
+            print $3 "\t" state "\t" reason
+        }
+        END { if (broken || key!="") exit 1 }
+    ' "$tmp/rules" >> "$tmp/early" || return 1
 }
 
 # Sort on disk so memory is bounded by one filename group, not by all files.
@@ -1115,7 +1268,7 @@ save_file() {
         ?*.*) base=${filename%.*}; ext=.${filename##*.} ;;
     esac
     number=1
-    while exists "$destination" || [ "$destination" = "$result" ]; do
+    while exists "$destination" || [ "$destination" = "$result" ] || [ "$destination" = "$mapping" ]; do
         number=$((number+1))
         destination=$target/$folder/${base}_$number$ext
     done
@@ -1189,12 +1342,29 @@ build_result() {
             if (rc==0) {wanted=0; return}
             split(s,info,"\t"); wanted=info[1]+0
         }
-        BEGIN {status_file=ENVIRON["FM_DIR"] "/status"; advance()}
+        function quoted(value) {
+            gsub(/"/,"\"\"",value)
+            return "\"" value "\""
+        }
+        BEGIN {
+            status_file=ENVIRON["FM_DIR"] "/status"
+            user_file=ENVIRON["FM_DIR"] "/mapping.csv"
+            bom=sprintf("%c%c%c",239,187,191)
+            print bom "\"Business Type\",\"Business Number\",\"Original File Name\",\"Server File Name\",\"File Creation Time\",\"remark\"" > user_file
+            advance()
+        }
         NR==1 { print; next }
         {
             pos=index($0,"\t")
             id=substr($0,1,pos-1)+0
             record=substr($0,pos+1)
+            cut=index(record,"\t")
+            if (!cut) exit 1
+            projection=substr(record,1,cut-1)
+            record=substr(record,cut+1)
+            gsub(/%09/,"\t",projection)
+            gsub(/%0A/,"\n",projection)
+            gsub(/%25/,"%",projection)
             gsub(/%0A/,"\n",record)
             gsub(/%25/,"%",record)
             state=""; reason=""
@@ -1203,12 +1373,27 @@ build_result() {
                 if (state=="Mapping conflict" || state=="Move failed") errors++
                 advance()
             }
-            print record ",\"" state "\",\"" reason "\""
+            if (projection!="") {
+                if (state=="Mapped") {
+                    remark="mapped"
+                    mapped_rows++
+                }
+                else if (state=="Not found") {
+                    missing_rows++
+                    remark=reason
+                    if (remark=="") remark="Not found: no exact filename match in the source folder (case-sensitive)."
+                } else if (state=="Mapping conflict" || state=="Move failed") remark=state ": " reason
+                else exit 1
+                print projection "," quoted(remark) > user_file
+            }
+            print record "," quoted(state) "," quoted(reason)
         }
         END {
             if (wanted) exit 1
             stats=ENVIRON["FM_DIR"] "/nfailed"
             print errors+0 > stats
+            counts=ENVIRON["FM_DIR"] "/counts"
+            print mapped_rows+0, missing_rows+0 > counts
         }
     ' "$tmp/raw" > "$tmp/result.csv"
 }
@@ -1258,18 +1443,28 @@ check_pipeline() (
     build_result || die 1 'Check failed while creating a sample result.'
     IFS= read -r outcome < "$tmp/status" || exit 1
     [ "$outcome" = "2${tab}Mapped${tab}" ] || die 1 'The sample row has the wrong status.'
+    if has zip; then
+        # AIX must be able to remove and recreate the writer directory on the
+        # second workbook, including when the first one has already succeeded.
+        csv_to_xlsx "$tmp/mapping.csv" "$tmp/user.xlsx" 'Mapping Table' || die 1 'Mapping table write check failed.'
+        csv_to_xlsx "$tmp/result.csv" "$tmp/internal.xlsx" Result || die 1 'Second Excel write check failed.'
+    fi
     if has zip && has unzip; then
-        excel=$tmp/sample.xlsx
-        csv_to_xlsx "$tmp/mapping.csv" "$excel" 'Mapping Table' || die 1 'Excel write check failed.'
+        excel=$tmp/user.xlsx
         mode=preview
         xlsx_to_csv > "$tmp/reread.csv" || die 1 'Cannot reopen the sample Excel report.'
         { printf '\357\273\277'; cat "$tmp/reread.csv"; } > "$tmp/actual.csv" || exit 1
         cmp -s "$tmp/mapping.csv" "$tmp/actual.csv" || die 1 'The Excel sample changed during the test.'
+        excel=$tmp/internal.xlsx
+        xlsx_to_csv > "$tmp/internal.csv" || die 1 'Cannot reopen the second Excel report.'
+        { printf '\357\273\277'; cat "$tmp/internal.csv"; } > "$tmp/actual.csv" || exit 1
+        cmp -s "$tmp/result.csv" "$tmp/actual.csv" || die 1 'The internal result changed during the test.'
     fi
 )
 
 if [ "$mode" = check ]; then
     printf '%s\n' "$version"
+    if [ -f "$config" ]; then printf 'Config: %s\n' "$config"; fi
     printf 'Shell and basic commands: OK\nExcel/CSV: %s\nSource: %s\nTarget: %s\n' "$excel" "$source_dir" "$target"
     for tool in unzip zip; do
         if has "$tool"; then printf '%s: OK\n' "$tool"
@@ -1293,7 +1488,12 @@ esac
 [ -f "$excel" ] && [ -r "$excel" ] && [ ! -L "$excel" ] || die 1 "Missing, unreadable or linked workbook: $excel"
 excel_dir=$(physical_dir "$(dirname "$excel")") || exit 1
 excel=$excel_dir/${excel##*/}
-source_dir=$(physical_dir "$source_dir") || die 1 'Cannot open source directory.'
+if [ "$mode" = report ]; then
+    # Recovery needs only the workbook and the log, even if the files were moved.
+    source_dir=$(future_dir "$source_dir") || die 1 'Invalid source path.'
+else
+    source_dir=$(physical_dir "$source_dir") || die 1 'Cannot open source directory.'
+fi
 target=$(future_dir "$target") || die 1 'Invalid target directory.'
 [ "$source_dir" != / ] || die 2 'Choose a specific source directory.'
 [ "$target" != / ] || die 2 'Choose a specific target directory.'
@@ -1323,9 +1523,18 @@ mapping=${stem}_mapping_table.$output_format
 log=${stem}_log.csv
 for path in "$result" "$mapping" "$log"; do
     [ "$path" != "$excel" ] || die 2 'Report path conflicts with the input.'
-    if [ "$mode" = apply ] && exists "$path"; then die 1 "Output already exists: $path"; fi
+    if [ "$mode" = report ] && [ "$path" = "$log" ]; then continue; fi
+    if [ "$mode" != preview ] && exists "$path"; then die 1 "Output already exists: $path"; fi
 done
-printf 'Mode: %s\nInput: %s\nSource: %s\nTarget: %s\nResult: %s\n' "$mode" "$excel" "$source_dir" "$target" "$result"
+if [ "$mode" = report ]; then
+    printf 'Mode: report (no file transfers)\nInput: %s\nOriginal log: %s\nResult: %s\n' "$excel" "$history_log" "$result"
+else
+    printf 'Mode: %s\nInput: %s\nSource: %s\nTarget: %s\nResult: %s\n' "$mode" "$excel" "$source_dir" "$target" "$result"
+fi
+
+if [ "$mode" = apply ] && [ "$output_format" = xlsx ]; then
+    check_pipeline || die 1 'Excel self-test failed. No attachments were moved.'
+fi
 
 tmp_root=$(physical_dir "${TMPDIR:-/tmp}") || die 1 'Cannot open temporary directory.'
 case $tmp_root/ in "$source_dir/"*) die 2 'Choose a TMPDIR outside the source directory.' ;; esac
@@ -1364,9 +1573,14 @@ fi
 rm -f "$tmp/input.csv"
 prepare_rules || die 1 'Cannot prepare mapping rules.'
 rm -f "$tmp/valid" "$tmp/by-folder" "$tmp/by-name" "$tmp/ambiguous"
-scan_files || die 1 'Cannot finish the source scan.'
-rm -f "$tmp/files"
-match_files || die 1 'Cannot finish matching.'
+if [ "$mode" = report ]; then
+    recover_records || die 1 'Cannot reconcile the log. Check the original workbook, columns and matching log. No attachments were moved.'
+    rm -f "$tmp/events" "$tmp/replay"
+else
+    scan_files || die 1 'Cannot finish the source scan.'
+    rm -f "$tmp/files"
+    match_files || die 1 'Cannot finish matching.'
+fi
 rm -f "$tmp/rules" "$tmp/sources" "$tmp/folders" "$tmp/distinct"
 if [ "$mode" = preview ]; then
     printf '%s\n' 'Preview finished. No files were moved.'
@@ -1376,22 +1590,39 @@ fi
 mkdir -p "$report_dir" || die 1 'Cannot create the result directory.'
 mkdir "$report_dir/.file-mapping-stage.$$" || die 1 'Cannot stage output files.'
 stage=$report_dir/.file-mapping-stage.$$
-if [ -s "$tmp/actions" ]; then
-    mkdir -p "$target" || die 1 'Cannot create target directory.'
+if [ "$mode" = apply ]; then
+    if [ -s "$tmp/actions" ]; then
+        mkdir -p "$target" || die 1 'Cannot create target directory.'
+    fi
+    set -C
+    exec 4>"$log" || die 1 'Cannot create operation log.'
+    set +C
+    printf '\357\273\277"Time","Identifier","File Name","Source","Destination","Status","Reason"\n' >&4 ||
+        die 1 'Cannot write operation log.'
+    printf 'Log: %s\n' "$log"
+    archive_files || die 1 "Archive interrupted. Check $log before retrying."
+    exec 4>&-
+    on_error="Do not repeat apply. Keep the original input and rebuild reports with report --log \"$log\"."
+else
+    on_error='No attachments were moved. Keep the original input and log.'
 fi
-set -C
-exec 4>"$log" || die 1 'Cannot create operation log.'
-set +C
-printf '\357\273\277"Time","Identifier","File Name","Source","Destination","Status","Reason"\n' >&4 ||
-    die 1 'Cannot write operation log.'
+build_result || die 1 "Cannot combine row outcomes. $on_error"
 publish_report "$tmp/mapping.csv" 'Mapping Table' "$mapping" ||
-    die 1 'Cannot publish the mapping table. No source files were removed.'
-printf 'Mapping table: %s\nLog: %s\n' "$mapping" "$log"
-archive_files || die 1 "Archive interrupted. Check $log"
-exec 4>&-
-build_result && publish_report "$tmp/result.csv" Result "$result" ||
-    die 1 "Cannot publish the internal result. Check the operation log before retrying: $log"
+    die 1 "Cannot publish the mapping table. $on_error"
+printf 'Mapping table: %s\n' "$mapping"
+publish_report "$tmp/result.csv" Result "$result" ||
+    die 1 "Cannot publish the internal result. $on_error"
 printf 'Result: %s\n' "$result"
 IFS= read -r failures < "$tmp/nfailed" || die 1 'Cannot confirm final status.'
+read -r mapped_rows missing_rows < "$tmp/counts" || die 1 'Cannot confirm row counts.'
+if [ "$mode" = report ]; then
+    printf 'Rows: %s mapped, %s without a matching log entry, %s failed or conflicting.\n' "$mapped_rows" "$missing_rows" "$failures"
+else
+    printf 'Rows: %s mapped, %s not found, %s failed or conflicting.\n' "$mapped_rows" "$missing_rows" "$failures"
+fi
 if [ "$failures" -gt 0 ]; then die 1 "$failures failed or conflicting rows. Review the result and log."; fi
-printf '%s\n' 'Archive finished.'
+if [ "$mode" = report ]; then
+    printf '%s\n' 'Reports rebuilt. No files were moved.'
+else
+    printf '%s\n' 'Archive finished.'
+fi

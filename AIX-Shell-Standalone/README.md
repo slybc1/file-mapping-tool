@@ -1,72 +1,106 @@
-# AIX 独立 Shell v1.4.1 四步使用说明
+# AIX 独立 Shell v1.5 使用说明
 
-[下载 v1.4.1 压缩包](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.4.1/FileMappingTool-v1.4.1-AIX-Shell-Standalone.zip) · [查看脚本](file-mapping.sh) · [纯文字说明](使用说明.txt)
+[下载 ZIP](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.5/FileMappingTool-v1.5-AIX-Shell-Standalone.zip) · [脚本](file-mapping.sh) · [配置模板](mapping.config) · [纯文字版](使用说明.txt)
 
-一次只运行一行命令，等它结束再继续。**只想检查文件，做到第 3 步就停。第 4 步会移动附件。**
+一次只运行一行命令。**附件已经移动，只想补表，选第一种。整理新附件，选第二种。**
 
-## 1. 放好文件
+## 第一种　附件已移动，补出报表
 
-**已在用旧版？** 只替换 `file-mapping.sh`，保留原来的表格和配置。遇到 `row_ended` 第 186 行报错时，无需修改 Excel。
-
-第一次使用时，解压下载的 ZIP，在服务器上把三个文件夹放在一起。先用几份附件的副本试一试。
-
-| 文件夹 | 放什么 |
-| --- | --- |
-| `Test` | `file-mapping.sh` 和 `map.xlsx` 或 `map.csv` |
-| `test1` | 需要整理的附件。程序也会查找子文件夹。 |
-| `testresult` | 整理后的附件。开始时可以为空。 |
-
-在 AIX 终端进入放脚本的文件夹。假设它是 `/data/Test`，就运行下面这一行。路径不同请换成自己的路径，注意大小写。
+1. 只替换 `file-mapping.sh`。保留当时的原表、配置和文件名以 `_log.csv` 结尾的日志。**不要再次运行 `apply`。**
+2. 在终端进入放脚本的文件夹。下面用 `/data/Test` 举例，请换成自己的路径，注意大小写。
 
 ```sh
 cd /data/Test
 ```
 
-## 2. 检查脚本
+3. 检查版本。看到 `v1.5` 和 `Check passed.` 再继续。
 
 ```sh
 sh file-mapping.sh check
 ```
 
-第一行要有 `v1.4.1`。核对 `Source` 是要找文件的目录，`Target` 是接收文件的目录。用 Excel 时还要看到 `AWK XLSX reader: OK`。
+4. 把下面的 `batch_log.csv` 换成那一次的日志名。原表名称不同也要替换。若原来指定过工作表或列，请沿用原参数。
 
-最后看到 **`Check passed.`** 再继续。如果报错，先停下并截图。
+```sh
+sh file-mapping.sh report --excel map.xlsx --log "batch_log.csv" --result recovered.xlsx
+```
 
-## 3. 先看能找到多少文件
+看到 `Reports rebuilt. No files were moved.` 后，打开 `recovered_mapping_table.xlsx`。另一份 `recovered.xlsx` 留给管理员。补表不会查找或移动附件，也不改旧日志。若提示 `Output already exists`，把命令里的 `recovered.xlsx` 换成一个新名字。
+
+补表只依据所选日志。旧日志里没有对应操作的行会写明没有转移记录，不能据此判断文件现在在哪里。
+
+## 第二种　整理新附件
+
+### 1. 放好文件
+
+解压 ZIP。第一次测试请用几份附件的副本。下面三个文件夹放在同一个目录下。
+
+| 文件夹 | 放什么 |
+| --- | --- |
+| `Test` | `file-mapping.sh`、`mapping.config` 和原表 `map.xlsx` |
+| `test1` | 待整理的附件，子文件夹也会查找 |
+| `testresult` | 整理好的附件，开始时可以为空 |
+
+这些名字与实际路径一致时，配置不用改。不同就打开 `mapping.config`，把等号右边换成自己的路径。下面是压缩包里的默认值。
+
+```text
+EXCEL=map.xlsx
+SOURCE=../test1
+TARGET=../testresult
+```
+
+`EXCEL` 指原表，`SOURCE` 指待整理目录，`TARGET` 指接收目录。目标目录必须放在源目录外面。相对路径从脚本所在文件夹算起，`../` 表示上一级。也可以写完整路径，例如 `SOURCE=/data/attachments`。不要给配置值加引号。
+
+升级时保留已改好的配置。只有旧文件 `mapping.conf` 时也能使用。两份都在时优先读 `mapping.config`。命令行参数优先于配置文件。
+
+### 2. 检查脚本
+
+把示例目录换成实际目录，运行下面这一行。
+
+```sh
+cd /data/Test
+```
+
+然后运行自检。
+
+```sh
+sh file-mapping.sh check
+```
+
+确认版本是 `v1.5`，路径正确，最后显示 `Check passed.`。要读写 Excel，还要看到 `unzip: OK` 和 `zip: OK`。只有 `unzip` 时默认输出 CSV。如果没有 `unzip`，把工作表另存为 UTF-8 逗号分隔的 `map.csv`，配置第一行改成 `EXCEL=map.csv`。
+
+### 3. 预览，不移动文件
 
 ```sh
 sh file-mapping.sh preview
 ```
 
-看到 `No files were moved.` 表示文件都还在原处。看 `Matched` 后面的数字，核对匹配数量。
+核对 `Source` 和 `Target`。看 `Matched` 匹配了多少，`Not found` 有多少行找不到文件，`Invalid` 有多少行数据有误，`Conflicts` 有多少行目录冲突。数字不符合预期就先停下检查。**只想检查，做到这里就可以了。**
 
-- `Not found` 表示没找到文件。
-- `Invalid` 表示表格里的数据有问题。
-- `Conflicts` 表示目录有冲突。
-
-这三项中只要有一项大于 0，就先停下核对。
-
-## 4. 确认后再移动
-
-**只运行一次。** 成功归档的附件会从 `test1` 移到 `testresult`。
+### 4. 确认后移动一次
 
 ```sh
 sh file-mapping.sh apply
 ```
 
-看到 `Archive finished.` 后，到 `testresult` 看整理好的附件。按上面的默认设置，报表在 `Test` 里。
+看到 `Archive finished.` 后，在目标目录查看附件。按默认设置，报表都放在 `Test`。如果中途报错，先查看日志，不要直接重跑。
 
-- 文件名含 `_mapping_table` 的表交给业务用户。
-- 另一份结果表告诉你每一行是否成功。文件的实际去向记录在 `_log.csv` 中。
+## 用户要看哪个文件
 
-如果中途报错或断开连接，先看操作日志，不要马上重跑。
+交给用户的是文件名含 `_mapping_table` 的表。内部结果表和 `_log.csv` 留给管理员。用户表按原表顺序显示，不会把同一业务编号下的多行合并。
 
-<details>
-<summary>查看 Excel 和 CSV 的要求及测试样例</summary>
+| 列 | 英文表头 | 内容 |
+| --- | --- | --- |
+| A | Business Type | 业务类型 |
+| B | Business Number | 业务编号 |
+| C | Original File Name | 原附件名称 |
+| D | Server File Name | 服务器文件名 |
+| E | File Creation Time | 文件创建时间 |
+| F | remark | 成功写 `mapped`，其余写明未找到、数据有误、目录冲突或转移失败的原因 |
 
-读取 Excel 需要 `unzip`，写出 Excel 需要 `zip`。只有 `unzip` 时，默认生成 CSV 报表。没有 `unzip` 时，把要处理的工作表另存为 UTF-8 逗号分隔的 `map.csv`，只放这一份输入表。
+## 原表样例
 
-第一行是表头。`STORED_FILE_NAME` 要和服务器上的完整文件名一致，包括大小写和扩展名。
+第一行是表头。系统按 `STORED_FILE_NAME` 匹配，包括大小写和扩展名。年份取自 `FILE_CREATE_DATETIME`，类型取自 `GC_CTX_TYPE_CD`，目录编号取自 `CTX_ID`。用户表优先展示 `BUSINESS_NUMBER`，没有这一列时显示目录编号。
 
 ```csv
 GC_CTX_TYPE_CD,BUSINESS_NUMBER,CTX_ID,ORIGINAL_FILE_NAME,STORED_FILE_NAME,FILE_CREATE_DATETIME
@@ -74,6 +108,4 @@ WO,WO-001,1001,Report.pdf,a01.pdf,2025-12-31 23:59:59
 PM,PM-002,1002,Notes.txt,b02.txt,2026-01-01 00:00:00
 ```
 
-把 `a01.pdf` 放在 `test1`，把 `b02.txt` 放在它的子文件夹。预览应匹配 2 个文件和 2 行。正式运行后，分别在 `testresult/2025/WO/1001/` 和 `testresult/2026/PM/1002/` 找到它们。
-
-</details>
+按默认配置，第一份文件归到 `testresult/2025/WO/1001/a01.pdf`，第二份归到 `testresult/2026/PM/1002/b02.txt`。文件名相同但目标不同的，分别保存。同一目录有重名文件时自动编号，不覆盖。

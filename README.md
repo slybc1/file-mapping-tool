@@ -1,33 +1,32 @@
-# 文件匹配与分类工具 v1.4.1
+# 文件匹配与分类工具 v1.5
 
-在 AIX 上按映射表归档附件。工具递归扫描源目录及所有子目录，按完整文件名精确匹配并区分大小写。先用 `preview` 核对路径和数量，再用 `apply` 移动成功匹配的附件。
+**[下载 AIX 独立 Shell v1.5 压缩包](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.5/FileMappingTool-v1.5-AIX-Shell-Standalone.zip)** · [使用说明](AIX-Shell-Standalone/README.md) · [配置模板](AIX-Shell-Standalone/mapping.config) · [更新记录](CHANGELOG.md)
 
-**[下载独立 Shell v1.4.1（ZIP，含中文说明）](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.4.1/FileMappingTool-v1.4.1-AIX-Shell-Standalone.zip)** · [四步使用说明](AIX-Shell-Standalone/README.md) · [更新记录](CHANGELOG.md)
+用 Excel 或 CSV 把附件按年份、业务类型和编号归档。压缩包带有 `file-mapping.sh`、`mapping.config` 和中文使用说明。在 AIX 上直接用 `sh` 运行，无需 Java 或 Python。
 
-## 在 AIX 上运行独立 Shell 版
+## 附件已移动，但生成 Excel 时报错
 
-如果 v1.4 在读取 Excel 时提示 `row_ended` 第 186 行语法错误，请换成 v1.4.1。保留原来的表格和配置，只替换 `file-mapping.sh`。
+**请保留原表和本次的 `_log.csv`，不要再次运行 `apply`。** v1.5 修复了连续生成两份 Excel 时临时目录无法清理的问题。升级时只替换脚本，保留原有配置。
 
-1. 把脚本和 `map.xlsx` 或 `map.csv` 放进同一个文件夹，在终端进入这个文件夹。首次测试请用附件副本。
-2. 运行 `sh file-mapping.sh check`。确认第一行有 `v1.4.1`，最后一行有 `Check passed.`。
-3. 运行 `sh file-mapping.sh preview`。核对源目录、目标目录和匹配数量。**只想检查就停在这里。**
-4. 确认要移动附件后，运行一次 `sh file-mapping.sh apply`。中断后先查看操作日志。
+进入脚本所在目录，把下面的 `batch_log.csv` 换成这次的实际日志文件名。原表如果不叫 `map.xlsx`，也要改成对应名称。
 
-默认在 `../test1` 中查找文件，整理后放在 `../testresult`。读取 Excel 需要 `unzip`，输出 Excel 需要 `zip`。UTF-8 CSV 模式仅需系统命令。
+```sh
+sh file-mapping.sh report --excel map.xlsx --log "batch_log.csv"
+```
 
-## 归档规则和报表
+看到 `Reports rebuilt. No files were moved.` 表示已生成新的用户表和内部结果表。这个命令只根据原表和日志补表，不扫描或移动附件。旧日志没有记录的行会注明缺少转移记录。
 
-映射表包含 `FILE_CREATE_DATETIME` 和 `GC_CTX_TYPE_CD` 时，按年份、业务类型和编号建立目录，例如 `2025/WO/1001/a01.pdf`。同一目标下的重名文件自动编号。一个附件对应多个目标时，全部保存成功后才删除源文件。
+## 新的一批附件
 
-业务用户使用 `*_mapping_table.xlsx` 或 `*_mapping_table.csv`，仅含业务类型、业务编号、附件原名、服务器文件名和文件创建时间。对照表保留未匹配的行。请使用内部结果表和 CSV 操作日志核对归档状态。
+1. 把脚本、配置和 `map.xlsx` 放在同一个目录。在 `mapping.config` 中填写原表、待整理目录和目标目录的路径。
+2. 在这个目录运行 `sh file-mapping.sh check`，确认显示 `v1.5` 和 `Check passed.`。
+3. 运行 `sh file-mapping.sh preview` 核对路径、匹配数和未找到的行数。只检查就停在这里。
+4. 确认要移动附件后运行一次 `sh file-mapping.sh apply`。完成后将文件名含 `_mapping_table` 的表交给用户。
 
-## Java 版 v1.3.2
+默认查找 `../test1` 及所有子目录，按完整文件名匹配，区分大小写。默认归档到 `../testresult`，例如 `2025/WO/1001/a01.pdf`。同目录重名时自动编号，多个目标分别保存。读取 Excel 需要 `unzip`，写入 Excel 需要 `zip`。也可以使用 UTF-8 CSV。
 
-已有 Java 作业可继续使用原来的 JAR 或 Shell 启动器。以下两个运行包使用同一个 Java 归档程序。
+用户表保留输入顺序，A 至 F 列为 `Business Type`、`Business Number`、`Original File Name`、`Server File Name`、`File Creation Time` 和 `remark`。成功写 `mapped`，其他行写明原因。管理员保留内部结果表和操作日志。
 
-| 运行方式 | 适用场景 | 下载 | 详细说明 |
-| --- | --- | --- | --- |
-| Java JAR v1.3.2 | 每次在命令中指定路径，或已有 Java 作业 | [单独下载 JAR](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Java/downloads/v1.3.2/file-mapping-aix-v1.3.2.jar) 或 [Java ZIP](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Java/downloads/v1.3.2/FileMappingTool-v1.3.2-AIX-Java.zip) | [JAR 部署与执行](AIX-Java/JAR-Guide.md) |
-| Java 版 Shell 启动器 v1.3.2 | 用 `run-file-mapping.sh` 启动 JAR，沿用 Java 配置 | [Shell ZIP（含 JAR）](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Java/downloads/v1.3.2/FileMappingTool-v1.3.2-AIX-Shell.zip) | [Shell 配置与执行](AIX-Java/Shell-Guide.md) |
+## 维护范围
 
-自 v1.4 起停止维护 Windows Python 版。历史发行记录保留。
+从 v1.5 起仅维护 [AIX 独立 Shell 版](AIX-Shell-Standalone/)。[Java v1.3.2 和依赖 JAR 的 Shell 启动器](AIX-Java/)作为历史版本保留。Windows Python 版已于 v1.4 停止维护。
