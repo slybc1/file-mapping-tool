@@ -1,3 +1,11 @@
+# v1.6 · AIX 独立 Shell 版
+
+- 支持通过 `TEMP_DIR` 和 `--temp-dir` 选择临时目录。新模板使用脚本目录，排序也使用指定的临时空间。
+- 增加阶段提示和可配置的定时提醒。默认每 30 秒显示一次当前阶段，部分阶段会显示实际处理计数。
+- 捕获中断时提示当前阶段。归档已经开始时提示核对操作日志。补充后台预览和中断核对说明。
+- 沿用原有匹配、归档和用户表规则。升级时保留原配置中的三个路径，仅增加两项新设置。
+- [下载 v1.6](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.6/FileMappingTool-v1.6-AIX-Shell-Standalone.zip) · [配置模板](AIX-Shell-Standalone/mapping.config) · [使用说明](AIX-Shell-Standalone/README.md)
+
 # v1.5.1 · AIX 独立 Shell 版
 
 - 针对 `preview` 能读取原表、`check` 却报告 `AWK XLSX reader: FAILED` 的情况，自检现在与预览一样从临时文件读取 XML，并显示出错阶段和详细原因。

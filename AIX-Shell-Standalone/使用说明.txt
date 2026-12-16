@@ -1,20 +1,56 @@
-AIX 独立 Shell v1.5.1 使用说明
+AIX 独立 Shell v1.6 使用说明
 
-从 v1.5 升级时，只换 file-mapping.sh。保留原表、日志和自己的 mapping.config。
+已经在跑的旧任务
+等这一批结束后再升级。不要在任务运行时替换脚本或重复启动同一批任务。旧进程不会自动获得新版提示。
 
-如果上次 check 报 AWK XLSX reader: FAILED，但 preview 能读表，请先执行自检。
-进入放脚本的文件夹，运行下面这一行。
+从 v1.5 或 v1.5.1 升级
+1. 保留原表、原操作日志和你自己的 mapping.config。只换 file-mapping.sh。
+2. 在原 mapping.config 末尾加入下面两行。已有相同项目时，直接修改对应行。不要把这两行当命令运行。
+
+TEMP_DIR=.
+HEARTBEAT_SECONDS=30
+
+TEMP_DIR 指定已有且可写的临时目录。点号表示脚本所在的目录。脚本放在 NAS 上时，这样设置就会在 NAS 上建立本次任务的专用临时文件夹。不能选待整理目录或其子目录。也可以填写绝对路径。程序不会自动改用其他位置。
+HEARTBEAT_SECONDS 是状态提示间隔。默认 30 秒，可填 1 到 3600 的整数。设为 0 只显示阶段变化。用普通十进制数字，不要加前导零。
+每条设置单独一行。旧版不认识新设置，回退到旧版时也要恢复原来的配置。
+
+3. 进入放脚本的文件夹，依次执行以下两行。第一行结束后，确认 Temp root 路径正确，并看到 Check passed 再继续。
 
 sh file-mapping.sh check
 
-服务器有 zip 和 unzip 时，确认版本是 v1.5.1，并看到以下三行。
+sh file-mapping.sh preview
 
-AWK XLSX reader: OK
-XLSX write and read-back (2 workbooks): OK
-Check passed. Run preview to check your files.
+临时目录的选择顺序从高到低依次是命令行 --temp-dir、配置文件 TEMP_DIR、环境变量 TMPDIR、脚本所在目录。配置中的相对路径从脚本目录算，命令行中的相对路径从当前目录算。
+例如想只在本次预览使用已有的 /data/work 目录，可以运行下面这行。
 
-自检用临时样例读写两份 Excel。预览才会核对你的表格和附件。这两步都不移动附件。
-如果自检失败，先停下，保留从第一行错误开始的完整提示。
+sh file-mapping.sh preview --temp-dir /data/work
+
+程序解压 Excel、验证数据、排序和暂存匹配结果时会写临时文件，以降低对内存的需求。大表解压后可能比原表大得多，需预留足够空间。正常退出会清理本次任务的临时文件。最终报表在输出目录中生成和保存。
+
+怎么看进度
+[Stage] 表示进入新阶段。
+[Running] 表示进程仍在运行，会显示时间、进程号和当前阶段。读取、校验及匹配大表时约每 10000 行更新一次计数，归档时每处理 100 个源文件更新一次计数。
+扫描和排序等阶段可能只显示阶段名。提醒不代表文件已移动，也不能保证磁盘或网络没有停滞。
+Preview finished. No files were moved. 表示预览完成。它不生成正式报表，也不移动附件。
+Archive finished. 表示正式流程结束。仍需核对 Rows 行的匹配和未找到数量。
+[Interrupted] 表示任务收到中断信号。强制终止或重启时可能来不及显示。
+
+防止长时间预览因退出终端中断
+如需后台预览，请在脚本目录运行以下一行，替代普通预览。不要同时执行两种方式。每次可以给日志换一个新文件名。
+
+nohup sh file-mapping.sh preview </dev/null >>preview-run.log 2>&1 &
+
+查看最后几行。
+
+tail preview-run.log
+
+重新登录后先回到脚本目录，再查看日志。后台方式能降低退出终端造成中断的风险，无法防止重启、磁盘写满或 NAS 故障。日志会显示文件路径，请保存在受控目录。运行日志和归档时生成的 _log.csv 是两个不同文件。
+
+如果中断
+预览中断后先确认原进程已结束，再重新预览。
+正式归档中断时，部分源文件可能已经移走，也可能在两处都有。不要立刻再次运行 apply。核对源目录、目标目录及 _log.csv，特别检查最后几条。仅凭最后一条日志无法保证源文件已删除。程序不自动回滚或断点续传。
+异常断电或强制终止可能残留临时目录和 .file-mapping.lock。确认相关进程已退出，再由管理员核对处理。不要清空整个临时目录。
+只有报表写出失败且归档操作已核实完成时，使用下方第一种方法。report 只补表，不继续移动文件。
 
 一次只运行一行命令。附件已经移动，只想补表，选第一种。整理新附件，选第二种。
 
@@ -25,7 +61,7 @@ Check passed. Run preview to check your files.
 
 cd /data/Test
 
-3. 检查版本。看到 v1.5.1 和 Check passed. 再继续。
+3. 检查版本。看到 v1.6 和 Check passed. 再继续。
 
 sh file-mapping.sh check
 
@@ -53,6 +89,8 @@ testresult   整理好的附件，开始时可以为空
 EXCEL=map.xlsx
 SOURCE=../test1
 TARGET=../testresult
+TEMP_DIR=.
+HEARTBEAT_SECONDS=30
 
 EXCEL 指原表，SOURCE 指待整理目录，TARGET 指接收目录。目标目录必须放在源目录外面。相对路径从脚本所在文件夹算起，../ 表示上一级。也可以写完整路径，例如 SOURCE=/data/attachments。不要给配置值加引号。
 
@@ -68,7 +106,7 @@ cd /data/Test
 
 sh file-mapping.sh check
 
-确认版本是 v1.5.1，路径正确，最后能看到 Check passed。要读写 Excel，还要看到 unzip: OK 和 zip: OK。只有 unzip 时默认输出 CSV。如果没有 unzip，把工作表另存为 UTF-8 逗号分隔的 map.csv，配置第一行改成 EXCEL=map.csv。
+确认版本是 v1.6，路径正确，最后能看到 Check passed。要读写 Excel，还要看到 unzip: OK 和 zip: OK。只有 unzip 时默认输出 CSV。如果没有 unzip，把工作表另存为 UTF-8 逗号分隔的 map.csv，配置第一行改成 EXCEL=map.csv。
 
 3. 预览，不移动文件
 

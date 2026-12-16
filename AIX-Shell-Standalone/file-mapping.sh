@@ -1,6 +1,6 @@
 #!/bin/sh
 # File Mapping Tool for AIX. Run with sh. All mapping logic is in this file.
-version='File Mapping Tool v1.5.1 (AIX standalone Shell)'
+version='File Mapping Tool v1.6 (AIX standalone Shell)'
 case ${1-} in
     --version|-V) printf '%s\n' "$version"; exit 0 ;;
 esac
@@ -8,6 +8,7 @@ umask 077
 LC_ALL=C
 export LC_ALL
 unset CDPATH ZIP ZIPOPT UNZIP UNZIPOPT
+unset FM_PROGRESS
 # AIX Toolbox commands, when installed, may not be on the login PATH.
 PATH=$PATH:/opt/freeware/bin
 export PATH
@@ -28,12 +29,15 @@ Usage: sh file-mapping.sh [check | preview | apply | report] [options]
   --excel FILE          map.xlsx, or map.csv if map.xlsx is absent
   --source DIR          ../test1, including subdirectories
   --target DIR          ../testresult, outside source
+  --temp-dir DIR        existing writable directory outside source
   --result FILE         new .xlsx or .csv path outside source
   --sheet NAME          XLSX only, first worksheet by default
   --file-column COLUMN  server filename header or Excel letter, e.g. R
   --id-column COLUMN    identifier header or letter if CTX_ID is absent
 Paths in mapping.config are relative to the script. Older mapping.conf is supported.
 Command-line paths are relative to the current directory.
+Workspace priority: --temp-dir, TEMP_DIR in config, TMPDIR, script directory.
+HEARTBEAT_SECONDS in config: 30 by default, 1-3600 to change, 0 for stages only.
 XLSX input needs unzip. XLSX output needs zip. CSV uses standard commands.
 HELP
 }
@@ -102,6 +106,8 @@ file_column=
 id_column=
 result=
 history_log=
+work_root=
+heartbeat_seconds=30
 legacy_config=$script_dir/mapping.conf
 config=$script_dir/mapping.config
 if [ ! -f "$config" ]; then
@@ -121,7 +127,9 @@ if [ -f "$config" ]; then
             EXCEL=*) excel=${setting#*=} ;;
             SOURCE=*) source_dir=${setting#*=} ;;
             TARGET=*) target=${setting#*=} ;;
-            *) die 2 "Unrecognized setting in $config. Use EXCEL, SOURCE and TARGET." ;;
+            TEMP_DIR=*) work_root=${setting#*=}; check_path "$work_root" ;;
+            HEARTBEAT_SECONDS=*) heartbeat_seconds=${setting#*=} ;;
+            *) die 2 "Unrecognized setting in $config. Use EXCEL, SOURCE, TARGET, TEMP_DIR and HEARTBEAT_SECONDS." ;;
         esac
     done < "$config" || die 1 "Cannot read $config"
 fi
@@ -129,11 +137,22 @@ for path in "$excel" "$source_dir" "$target"; do check_path "$path"; done
 case $excel in /*) ;; *) excel=$script_dir/$excel ;; esac
 case $source_dir in /*) ;; *) source_dir=$script_dir/$source_dir ;; esac
 case $target in /*) ;; *) target=$script_dir/$target ;; esac
+case $work_root in
+    '') work_root=${TMPDIR:-$script_dir}
+        case $work_root in /*) ;; *) work_root=$here/$work_root ;; esac ;;
+    /*) ;;
+    *) work_root=$script_dir/$work_root ;;
+esac
+case $heartbeat_seconds in
+    0) ;;
+    ''|0*|*[!0-9]*|?????*) die 2 'HEARTBEAT_SECONDS must be an integer from 0 to 3600 without leading zeros.' ;;
+    *) [ "$heartbeat_seconds" -le 3600 ] || die 2 'HEARTBEAT_SECONDS must be between 0 and 3600.' ;;
+esac
 seen=' '
 while [ "$#" -gt 0 ]; do
     case $1 in
         --help|-h) usage; exit 0 ;;
-        --excel|--source|--target|--result|--sheet|--id-column|--file-column|--log) ;;
+        --excel|--source|--target|--temp-dir|--result|--sheet|--id-column|--file-column|--log) ;;
         *) die 2 "Unexpected option $1. See sh file-mapping.sh --help." ;;
     esac
     case $seen in *" $1 "*) die 2 "Repeated option: $1" ;; esac
@@ -145,6 +164,7 @@ while [ "$#" -gt 0 ]; do
         --excel) excel=$path ;;
         --source) source_dir=$path ;;
         --target) target=$path ;;
+        --temp-dir) work_root=$path ;;
         --result) result=$path ;;
         --log) history_log=$path ;;
         --sheet) sheet=$2 ;;
@@ -162,9 +182,13 @@ elif [ -n "$history_log" ]; then
     die 2 '--log is only valid with report. No attachments were moved.'
 fi
 
-for tool in awk find sort mkdir rmdir dirname ln cat cmp date rm mv sh; do
+for tool in awk find sort mkdir rmdir dirname ln cat cmp date rm mv sh sleep; do
     has "$tool" || die 1 "Missing command: $tool"
 done
+check_path "$work_root"
+tmp_root=$(physical_dir "$work_root") || die 1 "Cannot open temporary directory: $work_root. Choose an existing directory with TEMP_DIR or --temp-dir."
+TMPDIR=$tmp_root
+export TMPDIR
 
 # Read the chosen worksheet as CSV with Info-ZIP unzip and POSIX awk.
 # This fragment expects absolute $excel, optional $sheet, and private $tmp.
@@ -191,7 +215,7 @@ xlsx_to_csv() (
         if LC_ALL=C XLSX_SHEET_NAME=${sheet:-} XLSX_BASE=${xlsx_book:-} \
             XLSX_SHEET_ID=${xlsx_sid:-} XLSX_EPOCH=${xlsx_epoch:-0} XLSX_TMP=$tmp \
             XLSX_ERROR=$xlsx_error awk -v mode="$1" '
-            BEGIN { RS = FS = "<"; apostrophe = sprintf("%c", 39) }
+            BEGIN { RS = FS = "<"; apostrophe = sprintf("%c", 39); progress = ENVIRON["FM_PROGRESS"] }
 
             function fail(message) {
                 error_file = ENVIRON["XLSX_ERROR"]
@@ -383,6 +407,10 @@ xlsx_to_csv() (
                 if (!column) printf "\"\""
                 printf "\n"
                 last_row = current_row
+                if (progress != "" && current_row % 10000 == 0) {
+                    printf "Reading Excel worksheet | reached row %d\n", current_row > progress
+                    close(progress)
+                }
             }
 
             function start_element(name, parent, position, format_id, name_attr, k, id_attr) {
@@ -1028,6 +1056,7 @@ read_records() {
     }
     BEGIN {
         FS="\n"
+        progress=ENVIRON["FM_PROGRESS"]
         root=ENVIRON["FM_DIR"]
         err=root "/error"; raw=root "/raw"; layout=root "/layout"
         invalid=root "/early"; valid=root "/valid"
@@ -1043,6 +1072,11 @@ read_records() {
         sub(/\r$/,"",line)
         parse(line)
         row++
+        if (progress!="" && row>1 && (row-1)%10000==0) {
+            if (depth) printf "Reading operation log | %d entries read\n", row-1 > progress
+            else printf "Validating input rows | %d records read\n", row-1 > progress
+            close(progress)
+        }
         if (depth) { event(); next }
         if (row==1) {
             headers()
@@ -1088,7 +1122,8 @@ scan_files() {
             printf "%s\t%s\n" "${file##*/}" "$file" || exit 1
         done
     ' sh "$tmp" "$excel" "$script_path" "$config" "$tab" "$cr" "$nl" "$legacy_config" {} + > "$tmp/files" || return 1
-    sort -t "$tab" -k1,1 -k2,2 "$tmp/files" > "$tmp/sources"
+    set_phase 'Sorting scanned filenames'
+    sort -T "$tmp" -t "$tab" -k1,1 -k2,2 "$tmp/files" > "$tmp/sources"
 }
 
 # Replay only what the operator supplied. Merge sorted records in bounded
@@ -1100,7 +1135,8 @@ recover_records() {
         if [ -s "$tmp/error" ]; then cat "$tmp/error" >&2; fi
         return 1
     fi
-    sort -t "$tab" -k1,1 -k2,2 "$tmp/events" > "$tmp/replay" || return 1
+    set_phase 'Matching the operation log to input rows'
+    sort -T "$tmp" -t "$tab" -k1,1 -k2,2 "$tmp/events" > "$tmp/replay" || return 1
     FM_DIR=$tmp awk -F '\t' '
         function advance(    line,rc) {
             rc=(getline line < events)
@@ -1149,7 +1185,7 @@ recover_records() {
 
 # Sort on disk so memory is bounded by one filename group, not by all files.
 prepare_rules() {
-    sort "$tmp/valid" > "$tmp/by-folder" || return 1
+    sort -T "$tmp" "$tmp/valid" > "$tmp/by-folder" || return 1
     awk -F '\t' '
         ("x"$1==prevGroup && "x"$2!=group) { print "g" $1 }
         ("x"$3==prevFolder && "x"$4!=folder) { print "d" $3 }
@@ -1168,7 +1204,7 @@ prepare_rules() {
             print $5 "\t" $4 "\t" $6
         }
     ' "$tmp/ambiguous" "$tmp/by-folder" > "$tmp/by-name" || return 1
-    sort -t "$tab" -k1,1 -k2,2 "$tmp/by-name" > "$tmp/rules"
+    sort -T "$tmp" -t "$tab" -k1,1 -k2,2 "$tmp/by-name" > "$tmp/rules"
 }
 
 match_files() {
@@ -1199,9 +1235,14 @@ match_files() {
         sources=root "/sources"; bindings=root "/bindings"; early=root "/early"
         actions=root "/actions"; uniqueFolders=root "/folders"
         apply=(ENVIRON["FM_MODE"]=="apply")
+        progress=ENVIRON["FM_PROGRESS"]
         advance()
     }
     {
+        if (progress!="" && NR>1 && (NR-1)%10000==0) {
+            printf "Matching filenames | %d rows checked, %d matched\n", NR-1, matched+0 > progress
+            close(progress)
+        }
         if ("f"$1!=name) {
             finish()
             name="f"$1
@@ -1228,7 +1269,7 @@ match_files() {
         while (current!="") advance()
         printf "Scanned %d files. Matched %d files across %d rows. Not found: %d rows.\n",scanned,hits,matched,missing
     }' "$tmp/rules" || return 1
-    sort -u "$tmp/folders" > "$tmp/distinct" || return 1
+    sort -T "$tmp" -u "$tmp/folders" > "$tmp/distinct" || return 1
     awk -F '\t' '
         FILENAME==ARGV[1] { total++; next }
         $2=="Move failed" { invalid++ }
@@ -1298,6 +1339,7 @@ log_operation() {
 }
 
 archive_files() {
+    processed=0
     while IFS="$tab" read -r src folder job group ordinal total; do
         filename=${src##*/}
         if [ "$ordinal" -eq 1 ]; then
@@ -1328,6 +1370,12 @@ archive_files() {
                 log_operation '' '' 'Move failed' "$reason"
             fi
         fi
+        if [ "$ordinal" -eq "$total" ] && [ -n "${FM_PROGRESS:-}" ]; then
+            processed=$((processed+1))
+            if [ $((processed % 100)) -eq 0 ]; then
+                printf 'Archiving attachments | %s source files processed\n' "$processed" > "$FM_PROGRESS" || return 1
+            fi
+        fi
     done < "$tmp/actions"
 }
 
@@ -1342,7 +1390,7 @@ build_result() {
             else print $1 "\tMapped\t"
         }
     ' "$tmp/failures" "$tmp/bindings" > "$tmp/delivered" || return 1
-    sort -n -k1,1 "$tmp/early" "$tmp/delivered" > "$tmp/status" || return 1
+    sort -T "$tmp" -n -k1,1 "$tmp/early" "$tmp/delivered" > "$tmp/status" || return 1
     FM_DIR=$tmp awk -F '\t' '
         function advance(   rc,s) {
             rc=(getline s < status_file)
@@ -1423,6 +1471,76 @@ publish_report() {
     rm -f "$ready"
 }
 
+# Status goes to stderr. The monitor never touches attachments or data streams.
+phase='Starting'
+monitor_pid=
+transfer_log=
+
+set_phase() {
+    phase=$1
+    printf '[Stage] %s\n' "$phase" >&2
+    if [ -n "${FM_PROGRESS:-}" ]; then
+        printf '%s\n' "$phase" > "$FM_PROGRESS" ||
+            die 1 'Cannot update progress. Check space and permissions in the temporary directory.'
+    fi
+}
+
+start_monitor() {
+    [ "$heartbeat_seconds" != 0 ] || return 0
+    FM_PROGRESS=$tmp/activity
+    export FM_PROGRESS
+    printf '%s\n' "$phase" > "$FM_PROGRESS" || die 1 'Cannot create the activity file.'
+    parent_pid=$$
+    (
+        trap - 0
+        sleeper=
+        stop_sleep() {
+            trap '' HUP INT TERM
+            if [ -n "$sleeper" ]; then
+                kill -TERM "$sleeper" 2>/dev/null || :
+                wait "$sleeper" 2>/dev/null || :
+            fi
+            exit 0
+        }
+        trap stop_sleep TERM HUP INT
+        last=$phase
+        while :; do
+            # wait is interruptible even if the interval is an hour. Do not
+            # leave a sleeping child holding the caller's console or log open.
+            sleep "$heartbeat_seconds" </dev/null >/dev/null 2>&1 &
+            sleeper=$!
+            wait "$sleeper" 2>/dev/null || exit 0
+            sleeper=
+            kill -0 "$parent_pid" 2>/dev/null || exit 0
+            [ -f "$FM_PROGRESS" ] || exit 0
+            if IFS= read -r current < "$FM_PROGRESS" && [ -n "$current" ]; then
+                last=$current
+            fi
+            printf '[Running] %s | PID %s | %s\n' "$(date '+%H:%M:%S')" "$parent_pid" "$last" >&2 || exit 0
+        done
+    ) </dev/null >/dev/null &
+    monitor_pid=$!
+}
+
+stop_monitor() {
+    if [ -n "$monitor_pid" ]; then
+        kill -TERM "$monitor_pid" 2>/dev/null || :
+        wait "$monitor_pid" 2>/dev/null || :
+        monitor_pid=
+    fi
+}
+
+interrupted() {
+    trap '' HUP INT TERM
+    printf '[Interrupted] %s | %s | %s\n' "$1" "$mode" "$phase" >&2
+    if [ -n "$transfer_log" ]; then
+        printf 'Some files may have moved. Check the source, destinations and this log before retrying: %s\n' "$transfer_log" >&2
+    else
+        printf '%s\n' 'No attachment transfers started.' >&2
+    fi
+    exit "$2"
+}
+
 # Extract each workbook in a fresh directory so neither read can reuse
 # intermediate XML, including styles and shared strings from another file.
 check_readback() (
@@ -1438,8 +1556,7 @@ check_readback() (
 # Probe the real AWK programs on private sample data. Never scan a user's
 # source directory, create an archive lock, or call archive_files here.
 check_pipeline() (
-    root=$(physical_dir "${TMPDIR:-/tmp}") || die 1 'Cannot open temporary directory.'
-    tmp=$root/file-mapping-check.$$
+    tmp=$tmp_root/file-mapping-check.$$
     mkdir "$tmp" || die 1 'Cannot create a private folder for the self-test.'
     trap 'rm -rf "$tmp"' 0
     trap 'exit 1' HUP INT TERM
@@ -1487,6 +1604,11 @@ if [ "$mode" = check ]; then
     printf '%s\n' "$version"
     if [ -f "$config" ]; then printf 'Config: %s\n' "$config"; fi
     printf 'Shell and basic commands: OK\nExcel/CSV: %s\nSource: %s\nTarget: %s\n' "$excel" "$source_dir" "$target"
+    printf 'Temp root: %s\nHeartbeat seconds: %s\n' "$tmp_root" "$heartbeat_seconds"
+    if [ -d "$source_dir" ]; then
+        physical_source=$(physical_dir "$source_dir") || die 1 'Cannot open source directory.'
+        case $tmp_root/ in "$physical_source/"*) die 2 'Choose a temporary directory outside the source directory.' ;; esac
+    fi
     for tool in unzip zip; do
         if has "$tool"; then printf '%s: OK\n' "$tool"
         else printf '%s: missing (CSV mode available)\n' "$tool"; fi
@@ -1549,23 +1671,31 @@ else
     printf 'Mode: %s\nInput: %s\nSource: %s\nTarget: %s\nResult: %s\n' "$mode" "$excel" "$source_dir" "$target" "$result"
 fi
 
+printf 'Temp root: %s\nHeartbeat seconds: %s\n' "$tmp_root" "$heartbeat_seconds"
+case $tmp_root/ in "$source_dir/"*) die 2 'Choose a temporary directory outside the source directory.' ;; esac
 if [ "$mode" = apply ] && [ "$output_format" = xlsx ]; then
+    set_phase 'Checking Excel output before archiving'
     check_pipeline || die 1 'Excel self-test failed. No attachments were moved.'
 fi
 
-tmp_root=$(physical_dir "${TMPDIR:-/tmp}") || die 1 'Cannot open temporary directory.'
-case $tmp_root/ in "$source_dir/"*) die 2 'Choose a TMPDIR outside the source directory.' ;; esac
 tmp=$tmp_root/file-mapping.$$
 mkdir "$tmp" || die 1 'Cannot create private temporary directory. Check TMPDIR and free space.'
 lock=
 stage=
 cleanup() {
+    exit_code=$?
+    trap - 0
+    trap '' HUP INT TERM
+    stop_monitor
     if [ -n "$lock" ]; then rmdir "$lock" 2>/dev/null || :; fi
     if [ -n "$stage" ]; then rm -rf "$stage"; fi
     rm -rf "$tmp"
+    exit "$exit_code"
 }
 trap cleanup 0
-trap 'exit 1' HUP INT TERM
+trap 'interrupted HUP 129' HUP
+trap 'interrupted INT 130' INT
+trap 'interrupted TERM 143' TERM
 TMPDIR=$tmp
 export TMPDIR
 if [ "$mode" = apply ]; then
@@ -1573,33 +1703,42 @@ if [ "$mode" = apply ]; then
         die 1 'Source is not writable or an archive job is already running (.file-mapping.lock).'
     lock=$source_dir/.file-mapping.lock
 fi
+start_monitor
 
 if [ "$input_format" = xlsx ]; then
+    set_phase 'Reading Excel worksheet'
     xlsx_to_csv > "$tmp/input.csv" || die 1 'Cannot read the selected worksheet. Try a UTF-8 CSV export.'
     rm -f "$tmp/xlsx-sheet.xml" "$tmp/xlsx-styles.xml" "$tmp/xlsx-strings.xml"
 else
+    set_phase 'Reading CSV input'
     cat "$excel" > "$tmp/input.csv" || die 1 'Cannot read input CSV.'
 fi
 for file in early valid actions bindings folders failures; do
     : > "$tmp/$file" || die 1 'Cannot write temporary files.'
 done
+set_phase 'Validating input rows'
 if ! read_records; then
     if [ -s "$tmp/error" ]; then cat "$tmp/error" >&2; fi
     die 2 'Failed to read input records. Check headers, delimiter and encoding.'
 fi
 rm -f "$tmp/input.csv"
+set_phase 'Sorting mapping rules and checking conflicts'
 prepare_rules || die 1 'Cannot prepare mapping rules.'
 rm -f "$tmp/valid" "$tmp/by-folder" "$tmp/by-name" "$tmp/ambiguous"
 if [ "$mode" = report ]; then
+    set_phase 'Reconciling records with the operation log'
     recover_records || die 1 'Cannot reconcile the log. Check the original workbook, columns and matching log. No attachments were moved.'
     rm -f "$tmp/events" "$tmp/replay"
 else
+    set_phase 'Scanning the source directory and subdirectories'
     scan_files || die 1 'Cannot finish the source scan.'
     rm -f "$tmp/files"
+    set_phase 'Matching filenames'
     match_files || die 1 'Cannot finish matching.'
 fi
 rm -f "$tmp/rules" "$tmp/sources" "$tmp/folders" "$tmp/distinct"
 if [ "$mode" = preview ]; then
+    stop_monitor
     printf '%s\n' 'Preview finished. No files were moved.'
     exit 0
 fi
@@ -1617,19 +1756,25 @@ if [ "$mode" = apply ]; then
     printf '\357\273\277"Time","Identifier","File Name","Source","Destination","Status","Reason"\n' >&4 ||
         die 1 'Cannot write operation log.'
     printf 'Log: %s\n' "$log"
+    set_phase 'Archiving attachments'
+    transfer_log=$log
     archive_files || die 1 "Archive interrupted. Check $log before retrying."
     exec 4>&-
     on_error="Do not repeat apply. Keep the original input and rebuild reports with report --log \"$log\"."
 else
     on_error='No attachments were moved. Keep the original input and log.'
 fi
+set_phase 'Combining results'
 build_result || die 1 "Cannot combine row outcomes. $on_error"
+set_phase 'Writing the user mapping table'
 publish_report "$tmp/mapping.csv" 'Mapping Table' "$mapping" ||
     die 1 "Cannot publish the mapping table. $on_error"
 printf 'Mapping table: %s\n' "$mapping"
+set_phase 'Writing the internal result'
 publish_report "$tmp/result.csv" Result "$result" ||
     die 1 "Cannot publish the internal result. $on_error"
 printf 'Result: %s\n' "$result"
+stop_monitor
 IFS= read -r failures < "$tmp/nfailed" || die 1 'Cannot confirm final status.'
 read -r mapped_rows missing_rows < "$tmp/counts" || die 1 'Cannot confirm row counts.'
 if [ "$mode" = report ]; then
