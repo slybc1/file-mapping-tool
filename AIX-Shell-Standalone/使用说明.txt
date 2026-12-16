@@ -1,4 +1,20 @@
-AIX 独立 Shell v1.5 使用说明
+AIX 独立 Shell v1.5.1 使用说明
+
+从 v1.5 升级时，只换 file-mapping.sh。保留原表、日志和自己的 mapping.config。
+
+如果上次 check 报 AWK XLSX reader: FAILED，但 preview 能读表，请先执行自检。
+进入放脚本的文件夹，运行下面这一行。
+
+sh file-mapping.sh check
+
+服务器有 zip 和 unzip 时，确认版本是 v1.5.1，并看到以下三行。
+
+AWK XLSX reader: OK
+XLSX write and read-back (2 workbooks): OK
+Check passed. Run preview to check your files.
+
+自检用临时样例读写两份 Excel。预览才会核对你的表格和附件。这两步都不移动附件。
+如果自检失败，先停下，保留从第一行错误开始的完整提示。
 
 一次只运行一行命令。附件已经移动，只想补表，选第一种。整理新附件，选第二种。
 
@@ -9,7 +25,7 @@ AIX 独立 Shell v1.5 使用说明
 
 cd /data/Test
 
-3. 检查版本。看到 v1.5 和 Check passed. 再继续。
+3. 检查版本。看到 v1.5.1 和 Check passed. 再继续。
 
 sh file-mapping.sh check
 
@@ -17,7 +33,7 @@ sh file-mapping.sh check
 
 sh file-mapping.sh report --excel map.xlsx --log "batch_log.csv" --result recovered.xlsx
 
-看到 Reports rebuilt. No files were moved. 后，打开 recovered_mapping_table.xlsx。另一份 recovered.xlsx 留给管理员。补表不会查找或移动附件，也不改旧日志。若提示 Output already exists，把命令里的 recovered.xlsx 换成一个新名字。
+看到 Reports rebuilt 和 No files were moved 后，打开 recovered_mapping_table.xlsx。另一份 recovered.xlsx 留给管理员。补表不会查找或移动附件，也不改旧日志。若提示 Output already exists，把命令里的 recovered.xlsx 换成一个新名字。
 
 补表只依据所选日志。旧日志里没有对应操作的行会写明没有转移记录，不能据此判断文件现在在哪里。
 
@@ -52,19 +68,21 @@ cd /data/Test
 
 sh file-mapping.sh check
 
-确认版本是 v1.5，路径正确，最后显示 Check passed.。要读写 Excel，还要看到 unzip: OK 和 zip: OK。只有 unzip 时默认输出 CSV。如果没有 unzip，把工作表另存为 UTF-8 逗号分隔的 map.csv，配置第一行改成 EXCEL=map.csv。
+确认版本是 v1.5.1，路径正确，最后能看到 Check passed。要读写 Excel，还要看到 unzip: OK 和 zip: OK。只有 unzip 时默认输出 CSV。如果没有 unzip，把工作表另存为 UTF-8 逗号分隔的 map.csv，配置第一行改成 EXCEL=map.csv。
 
 3. 预览，不移动文件
 
 sh file-mapping.sh preview
 
-核对 Source 和 Target。看 Matched 匹配了多少，Not found 有多少行找不到文件，Invalid 有多少行数据有误，Conflicts 有多少行目录冲突。数字不符合预期就先停下检查。只想检查，做到这里就可以了。
+核对 Source 和 Target。看 Matched 匹配了多少，Not found 有多少行找不到文件，Invalid 有多少行数据有误，Conflicts 有多少行目录冲突。例如原表有 23 行，但文件夹里只放了 2 个对应附件，匹配 2 行且另有 21 行未找到就符合预期。数字不符合预期就先停下检查。只想检查，做到这里就可以了。
 
 4. 确认后移动一次
 
+若原来归档过同一批附件，再次放入源目录重新归档会生成带编号的副本。只想补表时，请按第一种方式操作。
+
 sh file-mapping.sh apply
 
-看到 Archive finished. 后，在目标目录查看附件。按默认设置，报表都放在 Test。如果中途报错，先查看日志，不要直接重跑。
+看到 Archive finished 后，在目标目录查看附件。按默认设置，报表都放在 Test。如果中途报错，先查看日志，不要直接重跑。
 
 用户要看哪个文件
 

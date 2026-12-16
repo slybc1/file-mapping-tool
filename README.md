@@ -1,8 +1,14 @@
-# 文件匹配与分类工具 v1.5
+# 文件匹配与分类工具 v1.5.1
 
-**[下载 AIX 独立 Shell v1.5 压缩包](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.5/FileMappingTool-v1.5-AIX-Shell-Standalone.zip)** · [使用说明](AIX-Shell-Standalone/README.md) · [配置模板](AIX-Shell-Standalone/mapping.config) · [更新记录](CHANGELOG.md)
+**[下载 AIX 独立 Shell v1.5.1 压缩包](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.5.1/FileMappingTool-v1.5.1-AIX-Shell-Standalone.zip)** · [使用说明](AIX-Shell-Standalone/README.md) · [配置模板](AIX-Shell-Standalone/mapping.config) · [更新记录](CHANGELOG.md)
 
 用 Excel 或 CSV 把附件按年份、业务类型和编号归档。压缩包带有 `file-mapping.sh`、`mapping.config` 和中文使用说明。在 AIX 上直接用 `sh` 运行，无需 Java 或 Python。
+
+## 从 v1.5 升级
+
+**只替换 `file-mapping.sh`，保留原表、配置和日志。** 如果旧版的 `preview` 成功，但 `check` 报 `AWK XLSX reader: FAILED`，请用新版重新自检。新版用临时 XML 文件测试读取，并核对两份示例 Excel 报表。归档规则保持不变。
+
+在脚本目录运行 `sh file-mapping.sh check`。安装了 `zip` 和 `unzip` 时，应看到 `AWK XLSX reader: OK`、`XLSX write and read-back (2 workbooks): OK` 和 `Check passed.`。若自检失败，请保留具体报错，暂停归档。
 
 ## 附件已移动，但生成 Excel 时报错
 
@@ -19,7 +25,7 @@ sh file-mapping.sh report --excel map.xlsx --log "batch_log.csv"
 ## 新的一批附件
 
 1. 把脚本、配置和 `map.xlsx` 放在同一个目录。在 `mapping.config` 中填写原表、待整理目录和目标目录的路径。
-2. 在这个目录运行 `sh file-mapping.sh check`，确认显示 `v1.5` 和 `Check passed.`。
+2. 在这个目录运行 `sh file-mapping.sh check`，确认显示 `v1.5.1` 和 `Check passed.`。
 3. 运行 `sh file-mapping.sh preview` 核对路径、匹配数和未找到的行数。只检查就停在这里。
 4. 确认要移动附件后运行一次 `sh file-mapping.sh apply`。完成后将文件名含 `_mapping_table` 的表交给用户。
 

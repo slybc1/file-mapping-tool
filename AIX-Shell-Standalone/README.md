@@ -1,6 +1,26 @@
-# AIX 独立 Shell v1.5 使用说明
+# AIX 独立 Shell v1.5.1 使用说明
 
-[下载 ZIP](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.5/FileMappingTool-v1.5-AIX-Shell-Standalone.zip) · [脚本](file-mapping.sh) · [配置模板](mapping.config) · [纯文字版](使用说明.txt)
+[下载 ZIP](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.5.1/FileMappingTool-v1.5.1-AIX-Shell-Standalone.zip) · [脚本](file-mapping.sh) · [配置模板](mapping.config) · [纯文字版](使用说明.txt)
+
+## 从 v1.5 升级后先自检
+
+只替换 `file-mapping.sh`，保留原有 `mapping.config`、原表和日志。在放脚本的文件夹运行下面这一行。
+
+```sh
+sh file-mapping.sh check
+```
+
+确认版本是 `v1.5.1`。服务器具备 `zip` 和 `unzip` 时，应看到下列三行。
+
+```text
+AWK XLSX reader: OK
+XLSX write and read-back (2 workbooks): OK
+Check passed. Run preview to check your files.
+```
+
+自检用临时样例读取和写出两份 Excel。预览才会核对你的原表和附件。这两步都不移动附件。自检失败时请先停下，保留从第一行错误开始的完整提示。
+
+## 选择任务
 
 一次只运行一行命令。**附件已经移动，只想补表，选第一种。整理新附件，选第二种。**
 
@@ -13,7 +33,7 @@
 cd /data/Test
 ```
 
-3. 检查版本。看到 `v1.5` 和 `Check passed.` 再继续。
+3. 检查版本。看到 `v1.5.1` 和 `Check passed.` 再继续。
 
 ```sh
 sh file-mapping.sh check
@@ -67,7 +87,7 @@ cd /data/Test
 sh file-mapping.sh check
 ```
 
-确认版本是 `v1.5`，路径正确，最后显示 `Check passed.`。要读写 Excel，还要看到 `unzip: OK` 和 `zip: OK`。只有 `unzip` 时默认输出 CSV。如果没有 `unzip`，把工作表另存为 UTF-8 逗号分隔的 `map.csv`，配置第一行改成 `EXCEL=map.csv`。
+确认版本是 `v1.5.1`，路径正确，最后显示 `Check passed.`。要读写 Excel，还要看到 `unzip: OK` 和 `zip: OK`。只有 `unzip` 时默认输出 CSV。如果没有 `unzip`，把工作表另存为 UTF-8 逗号分隔的 `map.csv`，配置第一行改成 `EXCEL=map.csv`。
 
 ### 3. 预览，不移动文件
 
@@ -75,9 +95,11 @@ sh file-mapping.sh check
 sh file-mapping.sh preview
 ```
 
-核对 `Source` 和 `Target`。看 `Matched` 匹配了多少，`Not found` 有多少行找不到文件，`Invalid` 有多少行数据有误，`Conflicts` 有多少行目录冲突。数字不符合预期就先停下检查。**只想检查，做到这里就可以了。**
+核对 `Source` 和 `Target`。看 `Matched` 匹配了多少，`Not found` 有多少行找不到文件，`Invalid` 有多少行数据有误，`Conflicts` 有多少行目录冲突。例如原表有 23 行，只放了与其中两行匹配的两个附件，另外 21 行显示未找到就符合预期。数字不符合预期就先停下检查。**只想检查，做到这里就可以了。**
 
 ### 4. 确认后移动一次
+
+已归档的附件放回源目录后重新运行，可能生成带编号的副本。只想补表时，请按第一种方式操作。
 
 ```sh
 sh file-mapping.sh apply

@@ -1,3 +1,10 @@
+# v1.5.1 · AIX 独立 Shell 版
+
+- 针对 `preview` 能读取原表、`check` 却报告 `AWK XLSX reader: FAILED` 的情况，自检现在与预览一样从临时文件读取 XML，并显示出错阶段和详细原因。
+- 分别在独立临时目录核对两份示例工作簿。两份均验证通过时，输出 `XLSX write and read-back (2 workbooks): OK`。
+- 文件匹配、归档规则、六列用户表和配置格式保持不变。升级只需替换 `file-mapping.sh`。
+- [下载 v1.5.1](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.5.1/FileMappingTool-v1.5.1-AIX-Shell-Standalone.zip) · [查看使用说明](AIX-Shell-Standalone/README.md)
+
 # v1.5 · AIX 独立 Shell 版
 
 - 修复 AIX 连续写两份 XLSX 时无法删除当前工作目录的问题。现在先退出打包目录再清理。写 Excel 前会用样例连续生成两份表，具备 unzip 时重新读取并核对。

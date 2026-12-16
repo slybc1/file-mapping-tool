@@ -1,6 +1,6 @@
 #!/bin/sh
 # File Mapping Tool for AIX. Run with sh. All mapping logic is in this file.
-version='File Mapping Tool v1.5 (AIX standalone Shell)'
+version='File Mapping Tool v1.5.1 (AIX standalone Shell)'
 case ${1-} in
     --version|-V) printf '%s\n' "$version"; exit 0 ;;
 esac
@@ -175,16 +175,19 @@ xlsx_to_csv() (
     }
 
     xlsx_extract() {
-        if ! unzip -p "$excel" "$1" > "$2" || [ ! -s "$2" ]; then
-            printf 'Cannot read XLSX archive member %s.\n' "$1" >&2
+        unzip -p "$excel" "$1" > "$2" || {
+            printf 'Cannot extract XLSX archive member %s (unzip exit %s).\n' "$1" "$?" >&2
+            return 1
+        }
+        if [ ! -s "$2" ]; then
+            printf 'Empty XLSX archive member %s.\n' "$1" >&2
             return 1
         fi
     }
 
     xlsx_parse() {
         xlsx_error=$tmp/xlsx-error
-        if [ "$mode" = check ]; then xlsx_error=/dev/null; fi
-        : > "$xlsx_error" || return 1
+        : > "$xlsx_error" || { printf '%s\n' 'Cannot create XLSX diagnostics file.' >&2; return 1; }
         if LC_ALL=C XLSX_SHEET_NAME=${sheet:-} XLSX_BASE=${xlsx_book:-} \
             XLSX_SHEET_ID=${xlsx_sid:-} XLSX_EPOCH=${xlsx_epoch:-0} XLSX_TMP=$tmp \
             XLSX_ERROR=$xlsx_error awk -v mode="$1" '
@@ -529,21 +532,26 @@ xlsx_to_csv() (
         ' "$2" ${3+"$3"} ${4+"$4"}; then
             return 0
         fi
-        while IFS= read -r issue; do printf '%s\n' "$issue" >&2; done < "$xlsx_error"
+        printf 'XLSX parser failed at stage %s.\n' "$1" >&2
+        if [ -s "$xlsx_error" ]; then cat "$xlsx_error" >&2; fi
         return 1
     }
 
-    # Compile the actual worksheet reader and exercise path handling without user data.
+    # Feed awk regular XML files just like preview. Keep errors in the same
+    # private directory as the samples, including on AIX shells with pipe quirks.
     if [ "$mode" = check ]; then
+        declaration='<?xml version="1.0" encoding="UTF-8"?>'
         probe='<Relationships><Relationship Type="test/officeDocument" Target="./xl/workbook.xml"/></Relationships>'
-        parsed=$(printf '%s\n' "$probe" | xlsx_parse package -) || exit 1
-        [ "$parsed" = xl/workbook.xml ] || exit 1
+        printf '%s\n' "$declaration" "$probe" > "$tmp/xlsx-package.xml" || die 1 'Cannot write workbook test XML.'
+        xlsx_parse package "$tmp/xlsx-package.xml" > "$tmp/check-path" || die 1 'Workbook path test failed.'
+        printf '%s\n' 'xl/workbook.xml' > "$tmp/check-expected" || die 1 'Cannot write expected workbook path.'
+        cmp -s "$tmp/check-expected" "$tmp/check-path" || die 1 'Workbook path test returned an unexpected path.'
         # Exercise row_ended itself, including a missing middle cell and a quoted value.
         sample='<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>a,&quot;b&quot;</t></is></c><c r="C1"><v>3</v></c></row><row r="2"><c r="B2"><v>2</v></c></row></sheetData></worksheet>'
-        actual=$(printf '%s\n' "$sample" | xlsx_parse csv -) || exit 1
-        expected='"a,""b""","","3"
-"","2"'
-        [ "$actual" = "$expected" ] || { printf '%s\n' 'Worksheet row test failed.' >&2; exit 1; }
+        printf '%s\n' "$declaration" "$sample" > "$tmp/xlsx-sheet.xml" || die 1 'Cannot write worksheet test XML.'
+        xlsx_parse csv "$tmp/xlsx-sheet.xml" > "$tmp/check-rows" || die 1 'Worksheet row test failed.'
+        printf '%s\n' '"a,""b""","","3"' '"","2"' > "$tmp/check-expected" || die 1 'Cannot write expected worksheet rows.'
+        cmp -s "$tmp/check-expected" "$tmp/check-rows" || die 1 'Worksheet row test returned unexpected cells.'
         exit 0
     fi
 
@@ -1415,6 +1423,18 @@ publish_report() {
     rm -f "$ready"
 }
 
+# Extract each workbook in a fresh directory so neither read can reuse
+# intermediate XML, including styles and shared strings from another file.
+check_readback() (
+    mode=preview
+    excel=$1
+    tmp=$tmp/$3
+    mkdir "$tmp" || die 1 'Cannot create the Excel verification directory.'
+    xlsx_to_csv > "$tmp/reread.csv" || die 1 "Cannot reopen the sample $3 workbook."
+    { printf '\357\273\277' && cat "$tmp/reread.csv"; } > "$tmp/actual.csv" || exit 1
+    cmp -s "$2" "$tmp/actual.csv" || die 1 "The $3 workbook changed during the test."
+)
+
 # Probe the real AWK programs on private sample data. Never scan a user's
 # source directory, create an archive lock, or call archive_files here.
 check_pipeline() (
@@ -1428,6 +1448,11 @@ check_pipeline() (
     file_column=
     id_column=
     sheet=
+    check_mode=$mode
+    if [ "$check_mode" = check ] && has unzip; then
+        xlsx_to_csv || die 1 'AWK XLSX reader: FAILED. See the test stage above.'
+        printf '%s\n' 'AWK XLSX reader: OK'
+    fi
     # Ask the planners for output records, all restricted to the sample folder.
     mode=apply
     printf '%s\n' 'GC_CTX_TYPE_CD,CTX_ID,STORED_FILE_NAME,FILE_CREATE_DATETIME' \
@@ -1450,15 +1475,11 @@ check_pipeline() (
         csv_to_xlsx "$tmp/result.csv" "$tmp/internal.xlsx" Result || die 1 'Second Excel write check failed.'
     fi
     if has zip && has unzip; then
-        excel=$tmp/user.xlsx
-        mode=preview
-        xlsx_to_csv > "$tmp/reread.csv" || die 1 'Cannot reopen the sample Excel report.'
-        { printf '\357\273\277'; cat "$tmp/reread.csv"; } > "$tmp/actual.csv" || exit 1
-        cmp -s "$tmp/mapping.csv" "$tmp/actual.csv" || die 1 'The Excel sample changed during the test.'
-        excel=$tmp/internal.xlsx
-        xlsx_to_csv > "$tmp/internal.csv" || die 1 'Cannot reopen the second Excel report.'
-        { printf '\357\273\277'; cat "$tmp/internal.csv"; } > "$tmp/actual.csv" || exit 1
-        cmp -s "$tmp/result.csv" "$tmp/actual.csv" || die 1 'The internal result changed during the test.'
+        check_readback "$tmp/user.xlsx" "$tmp/mapping.csv" mapping || exit 1
+        check_readback "$tmp/internal.xlsx" "$tmp/result.csv" internal || exit 1
+        if [ "$check_mode" = check ]; then
+            printf '%s\n' 'XLSX write and read-back (2 workbooks): OK'
+        fi
     fi
 )
 
@@ -1470,10 +1491,6 @@ if [ "$mode" = check ]; then
         if has "$tool"; then printf '%s: OK\n' "$tool"
         else printf '%s: missing (CSV mode available)\n' "$tool"; fi
     done
-    if has unzip; then
-        xlsx_to_csv || die 1 'AWK XLSX reader: FAILED. Check the awk diagnostics above or use UTF-8 CSV.'
-        printf '%s\n' 'AWK XLSX reader: OK'
-    fi
     check_pipeline || die 1 'Check failed. Stop here.'
     printf '%s\n' 'Check passed. Run preview to check your files.'
     exit 0
