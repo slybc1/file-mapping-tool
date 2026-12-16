@@ -1,6 +1,6 @@
 #!/bin/sh
 # File Mapping Tool for AIX. Run with sh. All mapping logic is in this file.
-version='File Mapping Tool v1.6 (AIX standalone Shell)'
+version='File Mapping Tool v1.7 (AIX standalone Shell)'
 case ${1-} in
     --version|-V) printf '%s\n' "$version"; exit 0 ;;
 esac
@@ -22,7 +22,7 @@ usage() {
 Usage: sh file-mapping.sh [check | preview | apply | report] [options]
   --version Print the release version and exit.
   check     Check paths and commands. Test matching and Excel support on sample data.
-  preview   Count matches without moving attachments or writing reports.
+  preview   Write a review workbook for input rows and source files. No transfers.
   apply     Scan again, archive matching attachments and create reports.
   report    Rebuild reports from the original table and --log. No transfers.
   --log FILE            original *_log.csv (required for report only)
@@ -30,7 +30,7 @@ Usage: sh file-mapping.sh [check | preview | apply | report] [options]
   --source DIR          ../test1, including subdirectories
   --target DIR          ../testresult, outside source
   --temp-dir DIR        existing writable directory outside source
-  --result FILE         new .xlsx or .csv path outside source
+  --result FILE         new .xlsx or .csv path outside source (also for preview)
   --sheet NAME          XLSX only, first worksheet by default
   --file-column COLUMN  server filename header or Excel letter, e.g. R
   --id-column COLUMN    identifier header or letter if CTX_ID is absent
@@ -39,6 +39,8 @@ Command-line paths are relative to the current directory.
 Workspace priority: --temp-dir, TEMP_DIR in config, TMPDIR, script directory.
 HEARTBEAT_SECONDS in config: 30 by default, 1-3600 to change, 0 for stages only.
 XLSX input needs unzip. XLSX output needs zip. CSV uses standard commands.
+Preview creates one .xlsx when zip is available. With CSV output it creates
+two files: the selected .csv and a companion ending in _source_files.csv.
 HELP
 }
 
@@ -612,8 +614,8 @@ xlsx_to_csv() (
     xlsx_parse csv "$@"
 )
 
-# Convert quoted UTF-8 CSV into a single-sheet XLSX. The caller provides a
-# private $tmp and controls publication of the output path.
+# Convert quoted UTF-8 CSV into XLSX. A preview also includes the source
+# inventory collected during the scan. Process one worksheet at a time.
 csv_to_xlsx() (
     if [ "$#" -ne 3 ]; then
         printf '%s\n' 'csv_to_xlsx needs an input CSV, an output path and a sheet name.' >&2
@@ -623,8 +625,16 @@ csv_to_xlsx() (
         printf '%s\n' 'The zip command is required for XLSX output.' >&2
         exit 1
     fi
+    extra_type=
+    extra_sheet=
+    extra_relationship=
     case $3 in
         'Mapping Table'|Result) ;;
+        'Mapping Preview')
+            extra_type='<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            extra_sheet='<sheet name="Source Files" sheetId="2" r:id="rId3"/>'
+            extra_relationship='<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>'
+            ;;
         *) printf '%s\n' "Unsupported worksheet name: $3" >&2; exit 1 ;;
     esac
     writer_input=$1
@@ -656,7 +666,7 @@ csv_to_xlsx() (
     mkdir -p "$writer_dir/_rels" "$writer_dir/xl/_rels" "$writer_dir/xl/worksheets" || exit 1
     cd "$writer_dir" || exit 1
 
-    cat > '[Content_Types].xml' <<'XML' || exit 1
+    cat > '[Content_Types].xml' <<XML || exit 1
 <?xml version="1.0" encoding="UTF-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -664,6 +674,7 @@ csv_to_xlsx() (
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
   <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
   <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  $extra_type
 </Types>
 XML
     cat > _rels/.rels <<'XML' || exit 1
@@ -676,14 +687,15 @@ XML
 <?xml version="1.0" encoding="UTF-8"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <bookViews><workbookView/></bookViews>
-  <sheets><sheet name="$writer_sheet" sheetId="1" r:id="rId1"/></sheets>
+  <sheets><sheet name="$writer_sheet" sheetId="1" r:id="rId1"/>$extra_sheet</sheets>
 </workbook>
 XML
-    cat > xl/_rels/workbook.xml.rels <<'XML' || exit 1
+    cat > xl/_rels/workbook.xml.rels <<XML || exit 1
 <?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
   <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  $extra_relationship
 </Relationships>
 XML
     cat > xl/styles.xml <<'XML' || exit 1
@@ -693,25 +705,34 @@ XML
     <font><sz val="11"/><name val="Calibri"/></font>
     <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
   </fonts>
-  <fills count="3">
+  <fills count="7">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FF1F4E78"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFD9F2E6"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFEBBD"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFAD7D5"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE7DBFA"/><bgColor indexed="64"/></patternFill></fill>
   </fills>
   <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="3">
+  <cellXfs count="7">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="3" borderId="0" xfId="0" applyFill="1"/>
+    <xf numFmtId="0" fontId="0" fillId="4" borderId="0" xfId="0" applyFill="1"/>
+    <xf numFmtId="0" fontId="0" fillId="5" borderId="0" xfId="0" applyFill="1"/>
+    <xf numFmtId="0" fontId="0" fillId="6" borderId="0" xfId="0" applyFill="1"/>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>
 XML
 
-    if ! awk -v sheet="$writer_sheet" '
+    write_worksheet() {
+    if ! awk -v sheet="$1" '
         function fail(message) {
-            print "Cannot write XLSX (CSV line " NR "): " message > "csv-error"
+            print "Cannot write XLSX (" sheet ", CSV line " NR "): " message > "csv-error"
             failed = 1
             exit 1
         }
@@ -765,11 +786,41 @@ XML
             style_attr = ""
             if (row == 1) style_attr = " s=\"1\""
             else if (sheet == "Mapping Table" && col == 6) style_attr = " s=\"2\""
+            else if (preview) {
+                # Only generated row indices and counts are numbers. Never
+                # interpret a filename, ID or user-supplied text as a formula.
+                if (value == "") {
+                    printf "<c r=\"%s%d\"/>\n", names[col], row
+                    return
+                }
+                if (col in numeric) {
+                    if (value !~ /^[0-9]+$/) fail("invalid preview count or row number")
+                    printf "<c r=\"%s%d\"><v>%s</v></c>\n", names[col], row, value
+                    value = ""
+                    return
+                }
+                if (col == status_column && (value in colors))
+                    style_attr = " s=\"" colors[value] "\""
+            }
             printf "<c r=\"%s%d\" t=\"inlineStr\"%s><is><t xml:space=\"preserve\">%s</t></is></c>\n", names[col], row, style_attr, escaped_text(value)
             value = ""
         }
         BEGIN {
             FS = "\n"
+            if (sheet == "Mapping Preview") {
+                columns = split("15 19 52 46 19 20 24 23 43 28 52 68", widths, " ")
+                status_column = 2
+                numeric[1] = numeric[5] = 1
+            } else if (sheet == "Source Files") {
+                columns = split("19 46 68 20 25 52", widths, " ")
+                status_column = 1
+                numeric[4] = numeric[5] = 1
+            }
+            preview = (columns > 0)
+            colors["Matched"] = 3
+            colors["Not found"] = colors["Unmatched"] = 4
+            colors["Invalid"] = 5
+            colors["Conflict"] = colors["Mapping conflict"] = 6
             for (i = 1; i < 32; i++)
                 escapes[sprintf("%c", i)] = sprintf("_x%04X_", i)
             escapes["\357\277\276"] = "_xFFFE_"
@@ -778,7 +829,12 @@ XML
             print "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">"
             print "<sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/><selection pane=\"bottomLeft\" activeCell=\"A2\" sqref=\"A2\"/></sheetView></sheetViews>"
             print "<sheetFormatPr defaultColWidth=\"22\" defaultRowHeight=\"15\"/>"
-            if (sheet == "Mapping Table") {
+            if (preview) {
+                print "<cols>"
+                for (i = 1; i <= columns; i++)
+                    printf "<col min=\"%d\" max=\"%d\" width=\"%d\" customWidth=\"1\"/>\n", i, i, widths[i]
+                print "</cols>"
+            } else if (sheet == "Mapping Table") {
                 print "<cols><col min=\"1\" max=\"1\" width=\"19\" customWidth=\"1\"/>"
                 print "<col min=\"2\" max=\"2\" width=\"24\" customWidth=\"1\"/>"
                 print "<col min=\"3\" max=\"4\" width=\"45\" customWidth=\"1\"/>"
@@ -823,6 +879,8 @@ XML
                 if (following == "") {
                     if (sheet == "Mapping Table" && col != 6)
                         fail("the mapping table requires exactly six fields per row")
+                    if (preview && col != columns)
+                        fail("expected " columns " fields per preview row")
                     if (col > widest)
                         widest = col
                     print "</row>"
@@ -842,15 +900,22 @@ XML
                 fail("the CSV has no header row")
             printf "</sheetData><autoFilter ref=\"A1:%s%d\"/></worksheet>\n", names[widest], row
         }
-    ' "$writer_input" > xl/worksheets/sheet1.xml; then
+    ' "$2"; then
         if [ -f csv-error ]; then
             cat csv-error >&2
         fi
         exit 1
     fi
+    }
 
+    set -- xl/worksheets/sheet1.xml
+    write_worksheet "$writer_sheet" "$writer_input" > "$1" || exit 1
+    if [ -n "$extra_sheet" ]; then
+        set -- "$1" xl/worksheets/sheet2.xml
+        write_worksheet 'Source Files' "$tmp/source-files.csv" > "$2" || exit 1
+    fi
     zip -q -X book.xlsx '[Content_Types].xml' _rels/.rels xl/workbook.xml \
-        xl/_rels/workbook.xml.rels xl/styles.xml xl/worksheets/sheet1.xml || exit 1
+        xl/_rels/workbook.xml.rels xl/styles.xml "$@" || exit 1
     ) || exit 1
 
     if [ -e "$writer_output" ] || [ -L "$writer_output" ]; then
@@ -1023,6 +1088,26 @@ read_records() {
         }
         print cell[3] "\t" dir "\t" cell[6] "\t" msg
     }
+    function original_name(    original) {
+        original=pick(orig)
+        if (original=="") original=pick(uploaded)
+        if (original=="") original=pick(display)
+        if (original=="") original=pick(generic)
+        return original
+    }
+    # Only retain review fields, not unrelated database columns. Escape the
+    # record separator and tab so one logical Excel row stays on one TSV line.
+    function packed(value) {
+        gsub(/%/,"%25",value)
+        gsub(/\t/,"%09",value)
+        gsub(/\n/,"%0A",value)
+        gsub(/\r/,"%0D",value)
+        return value
+    }
+    function preview_row(    fields) {
+        fields=quote(kind) "," quote(pick(num)) "," quote(ident) "," quote(original_name()) "," quote(stamp)
+        print row "\t" packed(quote(name)) "\t" packed(fields) > review
+    }
     function write_row(    i,v,original,number,server,record,projection) {
         record=""
         for (i=1;i<=width;i++) {
@@ -1040,10 +1125,7 @@ read_records() {
         # Use a single physical line per record in the temporary result file.
         gsub(/%/,"%25",record)
         gsub(/\n/,"%0A",record)
-        original=pick(orig)
-        if (original=="") original=pick(uploaded)
-        if (original=="") original=pick(display)
-        if (original=="") original=pick(generic)
+        original=original_name()
         number=pick(num); server=pick(stored)
         if (kind!="" || number!="" || original!="" || server!="" || stamp!="" || ident!="" || name!="") {
             projection=quote(kind) "," quote(number) "," quote(original) "," quote(server) "," quote(stamp)
@@ -1061,6 +1143,8 @@ read_records() {
         err=root "/error"; raw=root "/raw"; layout=root "/layout"
         invalid=root "/early"; valid=root "/valid"
         recover=(ENVIRON["FM_MODE"]=="report")
+        preview=(ENVIRON["FM_MODE"]=="preview")
+        review=root "/review"
         apply=(ENVIRON["FM_MODE"]=="apply" || recover)
         depth=ENVIRON["FM_LOG_DEPTH"]+0
         bom=sprintf("%c%c%c",239,187,191)
@@ -1089,6 +1173,7 @@ read_records() {
         if (apply) write_row()
         if (ident=="" && name=="" && stamp=="" && kind=="" && pick(num)=="" &&
             pick(orig)=="" && pick(uploaded)=="" && pick(display)=="" && pick(generic)=="" && pick(stored)=="") next
+        if (preview) preview_row()
         year=dt ? yearOf(stamp) : ""
         problem=""
         if (!component(ident)) problem="Invalid or blank identifier."
@@ -1096,6 +1181,12 @@ read_records() {
         else if (dt && year=="") problem="Invalid FILE_CREATE_DATETIME."
         else if (typ && !component(kind)) problem="Invalid GC_CTX_TYPE_CD."
         if (problem!="") {
+            if (preview) {
+                if (!component(ident)) problem=(ident=="" ? "Missing folder ID." : "Invalid folder ID.")
+                else if (!component(name)) problem=(name=="" ? "Missing file name." : "Invalid file name. Use a file name without its path.")
+                else if (dt && stamp=="") problem="Missing FILE_CREATE_DATETIME."
+                else if (typ && kind=="" && year!="") problem="Missing GC_CTX_TYPE_CD."
+            }
             print row "\tMove failed\t" problem > invalid
             next
         }
@@ -1209,7 +1300,22 @@ prepare_rules() {
 
 match_files() {
     FM_DIR=$tmp FM_MODE=$mode awk -F '\t' '
-    function advance(    entry,rc,j) {
+    function quoted(s) { gsub(/"/,"\"\"",s); return "\"" s "\"" }
+    # The source stream is consumed exactly once. Record every physical path,
+    # including those skipped before, between and after matching names.
+    function emit_source(rows,dirs,    status,note) {
+        status="Unmatched"
+        note="No eligible mapping row with this exact file name."
+        if (rows) {
+            status="Matched"
+            note=""
+            if (dirs>1) note="Multiple destination folders."
+            else if (rows>1) note="Repeated rows for one destination."
+        }
+        print quoted(status) "," quoted(substr(current,2)) "," quoted(path) "," quoted(rows+0) "," quoted(dirs+0) "," quoted(note) > file_report
+    }
+    function advance(rows,dirs,    entry,rc,j) {
+        if (preview && current!="") emit_source(rows,dirs)
         rc=(getline entry < sources)
         if (rc<0) {broken=1; exit 1}
         if (!rc) {current=""; return}
@@ -1218,16 +1324,20 @@ match_files() {
         path=substr(entry,j+1)
         scanned++
     }
-    function finish(   i) {
+    function finish(   i,first,before) {
         if (!count) return
+        before=hits+0
+        first=path
         while (current==name) {
             hits++
             if (apply) {
                 for (i=1;i<=count;i++)
                     print path "\t" folders[i] "\t" jobs[i] "\t" group "\t" i "\t" count > actions
             }
-            advance()
+            advance(group_rows,count)
         }
+        if (preview) print group "\t" (hits-before) "\t" first "\t" group_rows "\t" count > metrics
+        group_rows=0
         count=0
     }
     BEGIN {
@@ -1235,6 +1345,13 @@ match_files() {
         sources=root "/sources"; bindings=root "/bindings"; early=root "/early"
         actions=root "/actions"; uniqueFolders=root "/folders"
         apply=(ENVIRON["FM_MODE"]=="apply")
+        preview=(ENVIRON["FM_MODE"]=="preview")
+        if (preview) {
+            metrics=root "/metrics"
+            file_report=root "/source-files.csv"
+            bom=sprintf("%c%c%c",239,187,191)
+            print bom "\"Status\",\"File Name\",\"Source Path\",\"Matching Rows\",\"Destination Folders\",\"Remark\"" > file_report
+        }
         progress=ENVIRON["FM_PROGRESS"]
         advance()
     }
@@ -1251,7 +1368,7 @@ match_files() {
         }
         if (current!=name) {
             missing++
-            if (apply) print $3 "\tNot found\t" >> early
+            print $3 "\tNot found\t" >> early
             next
         }
         if (!count || "d"folders[count]!="d"$2) {
@@ -1261,7 +1378,9 @@ match_files() {
             print $2 > uniqueFolders
         }
         matched++
+        group_rows++
         if (apply) print $3 "\t" jobs[count] "\t" group > bindings
+        if (preview) print $3 "\t" group "\t" $2 > bindings
     }
     END {
         if (broken) exit 1
@@ -1471,6 +1590,79 @@ publish_report() {
     rm -f "$ready"
 }
 
+# Preview uses the same exact-name merge as apply. The two sorted streams
+# allow repeated workbook rows and duplicate source names without building a
+# cartesian product. All internal joins use row or group numbers, not cell text.
+build_preview() {
+    FM_DIR=$tmp awk -F '\t' '
+        BEGIN { metrics=ENVIRON["FM_DIR"] "/metrics" }
+        {
+            if ($2!=group) {
+                if ((getline line < metrics)!=1 || split(line,info,"\t")!=5 ||
+                    info[1]!=$2 || info[2]<1 || info[3]=="" || info[4]<1 || info[5]<1) exit 1
+                group=$2
+                note=""
+                if (info[2]>1) note="Multiple source files. See Source Files."
+                else if (info[5]>1) note="Multiple destination folders."
+                else if (info[4]>1) note="Repeated rows for one destination."
+            }
+            print $1 "\tMatched\t" note "\t" info[2] "\t" $3 "\t" info[3]
+        }
+        END { if ((getline line < metrics)!=0) exit 1 }
+    ' "$tmp/bindings" > "$tmp/matched" || return 1
+    sort -T "$tmp" -n -k1,1 "$tmp/early" "$tmp/matched" > "$tmp/review-status" || return 1
+    FM_DIR=$tmp FM_TARGET=$target awk -F '\t' '
+        function quoted(s) { gsub(/"/,"\"\"",s); return "\"" s "\"" }
+        function unpack(s) {
+            gsub(/%0A/,"\n",s)
+            gsub(/%0D/,"\r",s)
+            gsub(/%09/,"\t",s)
+            gsub(/%25/,"%",s)
+            return s
+        }
+        BEGIN {
+            status_file=ENVIRON["FM_DIR"] "/review-status"
+            target=ENVIRON["FM_TARGET"]
+            progress=ENVIRON["FM_PROGRESS"]
+            bom=sprintf("%c%c%c",239,187,191)
+            print bom "\"Excel Row\",\"Status\",\"Remark\",\"Match File Name\",\"Source Count\",\"Business Type\",\"Business Number\",\"Folder ID\",\"Original File Name\",\"File Creation Time\",\"Planned Folder\",\"First Source Path\""
+        }
+        {
+            if (NF!=3 || (getline line < status_file)!=1 || split(line,info,"\t")<2 || info[1]!=$1) exit 1
+            status=info[2]; reason=info[3]
+            count=""; folder=""; path=""
+            if (status=="Matched") {
+                count=info[4]; folder=target "/" info[5]; path=info[6]
+            } else if (status=="Not found") {
+                count="0"; reason="No exact match. Check case and extension."
+            } else if (status=="Move failed") status="Invalid"
+            else if (status=="Mapping conflict") status="Conflict"
+            else exit 1
+            print quoted($1) "," quoted(status) "," quoted(reason) "," unpack($2) "," quoted(count) "," unpack($3) "," quoted(folder) "," quoted(path)
+            if (progress!="" && NR%10000==0) {
+                printf "Preparing preview | %d rows reviewed\n", NR > progress
+                close(progress)
+            }
+        }
+        END { if ((getline line < status_file)!=0) exit 1 }
+    ' "$tmp/review" > "$tmp/preview.csv"
+}
+
+write_preview() {
+    set_phase 'Preparing the preview in original row order'
+    build_preview || die 1 'Cannot combine preview rows and source counts. No files were moved.'
+    rm -f "$tmp/metrics" "$tmp/review" "$tmp/bindings" "$tmp/early" "$tmp/matched" "$tmp/review-status"
+    set_phase 'Writing the preview report'
+    publish_report "$tmp/preview.csv" 'Mapping Preview' "$result" ||
+        die 1 'Cannot write the preview. Check permissions, space and the output path. No attachments were moved.'
+    printf 'Preview report: %s\n' "$result"
+    if [ "$output_format" = csv ]; then
+        publish_report "$tmp/source-files.csv" 'Source Files' "$source_report" ||
+            die 1 "The row preview was saved but the source inventory could not be written: $source_report"
+        printf 'Source files report: %s\n' "$source_report"
+    fi
+}
+
 # Status goes to stderr. The monitor never touches attachments or data streams.
 phase='Starting'
 monitor_pid=
@@ -1553,6 +1745,39 @@ check_readback() (
     cmp -s "$2" "$tmp/actual.csv" || die 1 "The $3 workbook changed during the test."
 )
 
+# Exercise both preview worksheets using known rows, without reading the
+# configured input or scanning real files. Only the explicit check runs this.
+check_preview() (
+    mode=preview
+    tmp=$tmp/preview-test
+    mkdir "$tmp" || exit 1
+    target=$tmp/out
+    for part in early valid folders bindings review metrics; do
+        : > "$tmp/$part" || exit 1
+    done
+    printf '%s\n' 'GC_CTX_TYPE_CD,CTX_ID,STORED_FILE_NAME,FILE_CREATE_DATETIME' \
+        'WO,001,one.pdf,2025-05-01' 'EQ,002,two.pdf,2025-05-01' 'PM,,bad.pdf,2025-05-01' > "$tmp/input.csv" || exit 1
+    printf 'one.pdf\t%s/one.pdf\nother.pdf\t%s/other.pdf\n' "$tmp" "$tmp" > "$tmp/sources" || exit 1
+    read_records && prepare_rules && match_files > "$tmp/totals" && build_preview || exit 1
+    awk -F, 'NR==2 && $2=="\"Matched\"" {a++}
+             NR==3 && $2=="\"Not found\"" {a++}
+             NR==4 && $2=="\"Invalid\"" {a++}
+             END {if (a!=3 || NR!=4) exit 1}' "$tmp/preview.csv" || exit 1
+    awk -F, 'NR==2 && $1=="\"Matched\"" {a++}
+             NR==3 && $1=="\"Unmatched\"" {a++}
+             END {if (a!=2 || NR!=3) exit 1}' "$tmp/source-files.csv" || exit 1
+    if has zip; then
+        csv_to_xlsx "$tmp/preview.csv" "$tmp/check.xlsx" 'Mapping Preview' || exit 1
+        if has unzip; then
+            sheet='Mapping Preview'
+            check_readback "$tmp/check.xlsx" "$tmp/preview.csv" rows || exit 1
+            sheet='Source Files'
+            check_readback "$tmp/check.xlsx" "$tmp/source-files.csv" inventory || exit 1
+            printf '%s\n' 'Preview workbook (2 worksheets): OK'
+        fi
+    fi
+)
+
 # Probe the real AWK programs on private sample data. Never scan a user's
 # source directory, create an archive lock, or call archive_files here.
 check_pipeline() (
@@ -1598,6 +1823,9 @@ check_pipeline() (
             printf '%s\n' 'XLSX write and read-back (2 workbooks): OK'
         fi
     fi
+    if [ "$check_mode" = check ]; then
+        check_preview || die 1 'Preview self-test failed. Check the diagnostics above.'
+    fi
 )
 
 if [ "$mode" = check ]; then
@@ -1639,13 +1867,20 @@ target=$(future_dir "$target") || die 1 'Invalid target directory.'
 case $target/ in "$source_dir/"*) die 2 'Target must be outside the source directory.' ;; esac
 if [ -z "$result" ]; then
     report_dir=$excel_dir
-    case $excel in "$source_dir"/*) report_dir=$target ;; esac
-    output_format=$input_format
+    if [ "$mode" = preview ]; then
+        case $excel in "$source_dir"/*) die 2 'The input is inside the source. Use --result to place the preview outside it.' ;; esac
+        report_prefix=file-mapping-preview
+        output_format=xlsx
+    else
+        case $excel in "$source_dir"/*) report_dir=$target ;; esac
+        report_prefix=file-mapping-result
+        output_format=$input_format
+    fi
     if [ "$output_format" = xlsx ] && ! has zip; then
         output_format=csv
         printf '%s\n' 'zip is unavailable. Reports will be UTF-8 CSV.' >&2
     fi
-    result=$report_dir/file-mapping-result-$(date '+%Y%m%d-%H%M%S')-$$.$output_format
+    result=$report_dir/$report_prefix-$(date '+%Y%m%d-%H%M%S')-$$.$output_format
 else
     report_dir=$(future_dir "$(dirname "$result")") || die 2 'Invalid result directory.'
     result=$report_dir/${result##*/}
@@ -1660,13 +1895,24 @@ case $result in "$source_dir"/*) die 2 'Result files must be outside the source 
 stem=${result%.*}
 mapping=${stem}_mapping_table.$output_format
 log=${stem}_log.csv
-for path in "$result" "$mapping" "$log"; do
-    [ "$path" != "$excel" ] || die 2 'Report path conflicts with the input.'
-    if [ "$mode" = report ] && [ "$path" = "$log" ]; then continue; fi
-    if [ "$mode" != preview ] && exists "$path"; then die 1 "Output already exists: $path"; fi
-done
+check_output() {
+    [ "$1" != "$excel" ] || die 2 'Report path conflicts with the input.'
+    if exists "$1"; then die 1 "Output already exists: $1"; fi
+}
+check_output "$result"
+if [ "$mode" = preview ]; then
+    if [ "$output_format" = csv ]; then
+        source_report=${stem}_source_files.csv
+        check_output "$source_report"
+    fi
+else
+    check_output "$mapping"
+    if [ "$mode" = apply ]; then check_output "$log"; fi
+fi
 if [ "$mode" = report ]; then
     printf 'Mode: report (no file transfers)\nInput: %s\nOriginal log: %s\nResult: %s\n' "$excel" "$history_log" "$result"
+elif [ "$mode" = preview ]; then
+    printf 'Mode: preview\nInput: %s\nSource: %s\nTarget: %s\n' "$excel" "$source_dir" "$target"
 else
     printf 'Mode: %s\nInput: %s\nSource: %s\nTarget: %s\nResult: %s\n' "$mode" "$excel" "$source_dir" "$target" "$result"
 fi
@@ -1716,6 +1962,9 @@ fi
 for file in early valid actions bindings folders failures; do
     : > "$tmp/$file" || die 1 'Cannot write temporary files.'
 done
+if [ "$mode" = preview ]; then
+    : > "$tmp/review" && : > "$tmp/metrics" || die 1 'Cannot initialize preview files.'
+fi
 set_phase 'Validating input rows'
 if ! read_records; then
     if [ -s "$tmp/error" ]; then cat "$tmp/error" >&2; fi
@@ -1737,15 +1986,16 @@ else
     match_files || die 1 'Cannot finish matching.'
 fi
 rm -f "$tmp/rules" "$tmp/sources" "$tmp/folders" "$tmp/distinct"
+mkdir -p "$report_dir" || die 1 'Cannot create the result directory.'
+mkdir "$report_dir/.file-mapping-stage.$$" || die 1 'Cannot stage output files.'
+stage=$report_dir/.file-mapping-stage.$$
 if [ "$mode" = preview ]; then
+    write_preview
     stop_monitor
     printf '%s\n' 'Preview finished. No files were moved.'
     exit 0
 fi
 
-mkdir -p "$report_dir" || die 1 'Cannot create the result directory.'
-mkdir "$report_dir/.file-mapping-stage.$$" || die 1 'Cannot stage output files.'
-stage=$report_dir/.file-mapping-stage.$$
 if [ "$mode" = apply ]; then
     if [ -s "$tmp/actions" ]; then
         mkdir -p "$target" || die 1 'Cannot create target directory.'

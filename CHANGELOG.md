@@ -1,3 +1,11 @@
+# v1.7 · AIX 独立 Shell 版
+
+- `preview` 完成后自动生成可筛选的两页 Excel，无需执行 `apply`。原表和源附件保持不变。
+- `Mapping Preview` 按原行号列出匹配、未找到、无效和目录冲突等结果，显示原因、源文件数和预计目录。`Source Files` 列出扫描到的每个文件、完整路径、匹配行数和对应目录数。
+- `check` 增加预览样例验证。具备 `zip` 和 `unzip` 时会写出、重新打开并核对两个工作表。
+- 支持 `--result` 指定新路径，已有文件不会被覆盖。没有 `zip` 或指定 CSV 输出时生成两份 CSV。
+- 沿用 v1.6 配置和正式归档逻辑。[下载 v1.7](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.7/FileMappingTool-v1.7-AIX-Shell-Standalone.zip) · [查看使用说明](AIX-Shell-Standalone/README.md)
+
 # v1.6 · AIX 独立 Shell 版
 
 - 支持通过 `TEMP_DIR` 和 `--temp-dir` 选择临时目录。新模板使用脚本目录，排序也使用指定的临时空间。
