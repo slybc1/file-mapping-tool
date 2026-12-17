@@ -1,6 +1,6 @@
 #!/bin/sh
 # File Mapping Tool for AIX. Run with sh. All mapping logic is in this file.
-version='File Mapping Tool v1.7 (AIX standalone Shell)'
+version='File Mapping Tool v1.8 (AIX standalone Shell)'
 case ${1-} in
     --version|-V) printf '%s\n' "$version"; exit 0 ;;
 esac
@@ -26,6 +26,7 @@ Usage: sh file-mapping.sh [check | preview | apply | report] [options]
   apply     Scan again, archive matching attachments and create reports.
   report    Rebuild reports from the original table and --log. No transfers.
   --log FILE            original *_log.csv (required for report only)
+  --legacy-file-date    report only: use FILE_CREATE_DATETIME for pre-v1.8 logs
   --excel FILE          map.xlsx, or map.csv if map.xlsx is absent
   --source DIR          ../test1, including subdirectories
   --target DIR          ../testresult, outside source
@@ -35,6 +36,8 @@ Usage: sh file-mapping.sh [check | preview | apply | report] [options]
   --file-column COLUMN  server filename header or Excel letter, e.g. R
   --id-column COLUMN    identifier header or letter if CTX_ID is absent
 Paths in mapping.config are relative to the script. Older mapping.conf is supported.
+Grouped archives use BUSINESS_CREATE_DATETIME / GC_CTX_TYPE_CD / identifier.
+An empty business date uses NULL_DATE. Only matching files create folders.
 Command-line paths are relative to the current directory.
 Workspace priority: --temp-dir, TEMP_DIR in config, TMPDIR, script directory.
 HEARTBEAT_SECONDS in config: 30 by default, 1-3600 to change, 0 for stages only.
@@ -108,6 +111,7 @@ file_column=
 id_column=
 result=
 history_log=
+legacy_file_date=no
 work_root=
 heartbeat_seconds=30
 legacy_config=$script_dir/mapping.conf
@@ -154,6 +158,12 @@ seen=' '
 while [ "$#" -gt 0 ]; do
     case $1 in
         --help|-h) usage; exit 0 ;;
+        --legacy-file-date)
+            [ "$mode" = report ] || die 2 '--legacy-file-date is only valid with report.'
+            [ "$legacy_file_date" = no ] || die 2 'Repeated option: --legacy-file-date'
+            legacy_file_date=yes
+            shift
+            continue ;;
         --excel|--source|--target|--temp-dir|--result|--sheet|--id-column|--file-column|--log) ;;
         *) die 2 "Unexpected option $1. See sh file-mapping.sh --help." ;;
     esac
@@ -785,7 +795,7 @@ XML
                 names[col] = column_name(col)
             style_attr = ""
             if (row == 1) style_attr = " s=\"1\""
-            else if (sheet == "Mapping Table" && col == 6) style_attr = " s=\"2\""
+            else if (sheet == "Mapping Table" && (col == 6 || col == 7)) style_attr = " s=\"2\""
             else if (preview) {
                 # Only generated row indices and counts are numbers. Never
                 # interpret a filename, ID or user-supplied text as a formula.
@@ -808,7 +818,7 @@ XML
         BEGIN {
             FS = "\n"
             if (sheet == "Mapping Preview") {
-                columns = split("15 19 52 46 19 20 24 23 43 28 52 68", widths, " ")
+                columns = split("15 19 52 46 19 20 24 23 43 28 52 68 32", widths, " ")
                 status_column = 2
                 numeric[1] = numeric[5] = 1
             } else if (sheet == "Source Files") {
@@ -839,7 +849,8 @@ XML
                 print "<col min=\"2\" max=\"2\" width=\"24\" customWidth=\"1\"/>"
                 print "<col min=\"3\" max=\"4\" width=\"45\" customWidth=\"1\"/>"
                 print "<col min=\"5\" max=\"5\" width=\"30\" customWidth=\"1\"/>"
-                print "<col min=\"6\" max=\"6\" width=\"72\" customWidth=\"1\"/></cols>"
+                print "<col min=\"6\" max=\"6\" width=\"72\" customWidth=\"1\"/>"
+                print "<col min=\"7\" max=\"7\" width=\"90\" customWidth=\"1\"/></cols>"
             }
             print "<sheetData>"
         }
@@ -877,8 +888,8 @@ XML
                 write_cell()
                 in_field = 0
                 if (following == "") {
-                    if (sheet == "Mapping Table" && col != 6)
-                        fail("the mapping table requires exactly six fields per row")
+                    if (sheet == "Mapping Table" && col != 7)
+                        fail("the mapping table requires exactly seven fields per row")
                     if (preview && col != columns)
                         fail("expected " columns " fields per preview row")
                     if (col > widest)
@@ -935,7 +946,7 @@ XML
 # Parse UTF-8 CSV once. The work files used for sorting contain only validated
 # path components and row numbers. Original free text stays in the CSV files.
 read_records() {
-    FM_DIR=$tmp FM_NAME=$file_column FM_ID=$id_column FM_MODE=$mode FM_LOG_DEPTH=$1 awk '
+    FM_DIR=$tmp FM_NAME=$file_column FM_ID=$id_column FM_MODE=$mode FM_LOG_DEPTH=$1 FM_LEGACY_DATE=$legacy_file_date awk '
     function fail(msg) {
         print "Input error near line " NR ": " msg > err
         bad=1
@@ -1013,15 +1024,22 @@ read_records() {
             k=toupper(trim(cell[i]))
             if (k!="") pos[k]=(k in pos ? -1 : i)
         }
-        dt=lookup("FILE_CREATE_DATETIME")
+        file_dt=lookup("FILE_CREATE_DATETIME")
+        business_dt=lookup("BUSINESS_CREATE_DATETIME")
         typ=lookup("GC_CTX_TYPE_CD")
-        if ((dt>0)!=(typ>0)) fail("provide both FILE_CREATE_DATETIME and GC_CTX_TYPE_CD, or neither")
+        # Never silently choose an attachment year for a new archive. Only
+        # historical report reconstruction may use the original date rule.
+        legacy=(recover && (ENVIRON["FM_LEGACY_DATE"]=="yes" || (!business_dt && file_dt && typ)))
+        if (legacy && (!file_dt || !typ)) fail("legacy reports require FILE_CREATE_DATETIME and GC_CTX_TYPE_CD")
+        dt=legacy ? file_dt : business_dt
+        if (typ && !dt) fail("missing BUSINESS_CREATE_DATETIME column. Add the column. Empty cells use NULL_DATE.")
+        if (dt && !typ) fail("missing GC_CTX_TYPE_CD column")
         id=dt ? lookup("CTX_ID") : 0
         if (!id) id=choose(ENVIRON["FM_ID"],"^(WONO|WORKORDERNUMBER|WORKORDER|ID|CTXID|编号|工单号)$","--id-column")
         stored=lookup("STORED_FILE_NAME")
         fn=stored
         if (!fn || ENVIRON["FM_NAME"]!="") fn=choose(ENVIRON["FM_NAME"],"^(FILENAME|ATTACHMENT|ATTACHMENTNAME|ATTACHMENTFILENAME|DOCNAME|DOCUMENTNAME|文件名|文件名称|附件名称|附件文件名)$","--file-column")
-        if (id==fn || id==dt || id==typ || fn==dt || fn==typ) fail("select distinct columns")
+        if (id==fn || id==dt || id==typ || fn==dt || fn==typ || id==file_dt || fn==file_dt) fail("select distinct columns")
         if (!stored) stored=fn
         num=lookup("BUSINESS_NUMBER")
         if (!num) num=id
@@ -1086,7 +1104,8 @@ read_records() {
             if (dir!="") dir=dir "/"
             dir=dir parts[i]
         }
-        print cell[3] "\t" dir "\t" cell[6] "\t" msg
+        if (cell[5] ~ /[\t\r\n]/) fail("invalid control character in destination")
+        print cell[3] "\t" dir "\t" cell[6] "\t" msg "\t" cell[5] "\t" row
     }
     function original_name(    original) {
         original=pick(orig)
@@ -1106,7 +1125,7 @@ read_records() {
     }
     function preview_row(    fields) {
         fields=quote(kind) "," quote(pick(num)) "," quote(ident) "," quote(original_name()) "," quote(stamp)
-        print row "\t" packed(quote(name)) "\t" packed(fields) > review
+        print row "\t" packed(quote(name)) "\t" packed(fields) "\t" packed(quote(business_stamp)) > review
     }
     function write_row(    i,v,original,number,server,record,projection) {
         record=""
@@ -1127,7 +1146,7 @@ read_records() {
         gsub(/\n/,"%0A",record)
         original=original_name()
         number=pick(num); server=pick(stored)
-        if (kind!="" || number!="" || original!="" || server!="" || stamp!="" || ident!="" || name!="") {
+        if (kind!="" || number!="" || original!="" || server!="" || stamp!="" || business_stamp!="" || ident!="" || name!="") {
             projection=quote(kind) "," quote(number) "," quote(original) "," quote(server) "," quote(stamp)
             gsub(/%/,"%25",projection)
             gsub(/\n/,"%0A",projection)
@@ -1169,22 +1188,27 @@ read_records() {
         }
         while (n>width && cell[n]=="") n--
         if (n>width) fail("more data fields than headers")
-        ident=pick(id); name=pick(fn); stamp=pick(dt); kind=pick(typ)
+        ident=pick(id); name=pick(fn); stamp=pick(file_dt); kind=pick(typ)
+        business_stamp=pick(business_dt)
         if (apply) write_row()
-        if (ident=="" && name=="" && stamp=="" && kind=="" && pick(num)=="" &&
+        if (ident=="" && name=="" && stamp=="" && business_stamp=="" && kind=="" && pick(num)=="" &&
             pick(orig)=="" && pick(uploaded)=="" && pick(display)=="" && pick(generic)=="" && pick(stored)=="") next
         if (preview) preview_row()
-        year=dt ? yearOf(stamp) : ""
+        year=""
+        if (legacy) year=yearOf(stamp)
+        else if (dt) {
+            if (business_stamp=="" || toupper(business_stamp)=="NULL") year="NULL_DATE"
+            else year=yearOf(business_stamp)
+        }
         problem=""
         if (!component(ident)) problem="Invalid or blank identifier."
         else if (!component(name)) problem="Invalid or blank file name."
-        else if (dt && year=="") problem="Invalid FILE_CREATE_DATETIME."
+        else if (dt && year=="") problem=(legacy ? "Invalid FILE_CREATE_DATETIME." : "Invalid BUSINESS_CREATE_DATETIME.")
         else if (typ && !component(kind)) problem="Invalid GC_CTX_TYPE_CD."
         if (problem!="") {
             if (preview) {
                 if (!component(ident)) problem=(ident=="" ? "Missing folder ID." : "Invalid folder ID.")
                 else if (!component(name)) problem=(name=="" ? "Missing file name." : "Invalid file name. Use a file name without its path.")
-                else if (dt && stamp=="") problem="Missing FILE_CREATE_DATETIME."
                 else if (typ && kind=="" && year!="") problem="Missing GC_CTX_TYPE_CD."
             }
             print row "\tMove failed\t" problem > invalid
@@ -1227,7 +1251,7 @@ recover_records() {
         return 1
     fi
     set_phase 'Matching the operation log to input rows'
-    sort -T "$tmp" -t "$tab" -k1,1 -k2,2 "$tmp/events" > "$tmp/replay" || return 1
+    sort -T "$tmp" -t "$tab" -k1,1 -k2,2 -k6,6n "$tmp/events" > "$tmp/replay" || return 1
     FM_DIR=$tmp awk -F '\t' '
         function advance(    line,rc) {
             rc=(getline line < events)
@@ -1253,13 +1277,16 @@ recover_records() {
                     previous_file=filename
                 }
                 if (key!="" && key<pair) { broken=1; exit 1 }
-                state="Not found"
+                state="Not found"; paths=""
                 reason="Not found in the selected log. No transfer recorded for this file and folder."
                 while (key==pair) {
                     if (data[3]=="Move failed") {
                         state="Move failed"; reason=data[4]
-                    } else if (state!="Move failed") {
-                        state="Mapped"; reason=""
+                    } else {
+                        # Retain confirmed destinations even if another copy
+                        # failed or the original source could not be removed.
+                        paths=paths "\t" data[5]
+                        if (state!="Move failed") {state="Mapped"; reason=""}
                     }
                     advance()
                 }
@@ -1268,7 +1295,7 @@ recover_records() {
                 }
                 previous=pair
             }
-            print $3 "\t" state "\t" reason
+            print $3 "\t" state "\t" reason paths
         }
         END { if (broken || key!="") exit 1 }
     ' "$tmp/rules" >> "$tmp/early" || return 1
@@ -1459,6 +1486,9 @@ log_operation() {
 
 archive_files() {
     processed=0
+    save_seq=0
+    # Actions only exist for matched source files. Never create folders from
+    # workbook rows alone, including those in the NULL_DATE bucket.
     while IFS="$tab" read -r src folder job group ordinal total; do
         filename=${src##*/}
         if [ "$ordinal" -eq 1 ]; then
@@ -1482,6 +1512,13 @@ archive_files() {
             *'"'*) csv_dest=$(printf '%s\n' "$destination" | awk '{gsub(/"/,"\"\"");print}') || die 1 'Cannot quote path.' ;;
         esac
         log_operation "${folder##*/}" "$csv_dest" "$status" "$reason"
+        if [ "$status" = Mapped ]; then
+            # Use the final reserved name after collision handling. Log first
+            # so the report can be rebuilt even if the temporary disk fills.
+            save_seq=$((save_seq+1))
+            printf '%s\t%s\t%s\n' "$job" "$save_seq" "$destination" >> "$tmp/saved" ||
+                die 1 "Cannot record the saved path. Check $log before retrying."
+        fi
         if [ "$ordinal" -eq "$total" ] && [ "$complete" = yes ]; then
             if [ ! -f "$src" ] || [ -L "$src" ] || ! rm "$src"; then
                 reason='Destination saved but source could not be deleted'
@@ -1499,15 +1536,34 @@ archive_files() {
 }
 
 build_result() {
-    # Each association points to the outcome shared by duplicate workbook rows.
-    awk -F '\t' '
+    # All rows for one job share its actual destinations. External sort keeps
+    # RAM bounded when the same source was distributed to multiple folders.
+    sort -T "$tmp" -t "$tab" -k1,1n -k2,2n "$tmp/saved" > "$tmp/saved-by-job" || return 1
+    FM_DIR=$tmp awk -F '\t' '
+        function advance(    line,rc) {
+            rc=(getline line < saved)
+            if (rc<0) {broken=1; exit 1}
+            if (!rc) {pending=0; return}
+            if (split(line,p,"\t")!=3 || p[1]+0<1 || p[3]=="") {broken=1; exit 1}
+            pending=p[1]+0
+        }
+        BEGIN {saved=ENVIRON["FM_DIR"] "/saved-by-job"; advance()}
         FILENAME==ARGV[1] { reason[$1]=$2; next }
         {
             j="j"$2; g="g"$3
-            if (j in reason) print $1 "\tMove failed\t" reason[j]
-            else if (g in reason) print $1 "\tMove failed\t" reason[g]
-            else print $1 "\tMapped\t"
+            if ($2+0!=job) {
+                job=$2+0; paths=""
+                while (pending==job) {
+                    paths=paths "\t" p[3]
+                    advance()
+                }
+            }
+            if (j in reason) print $1 "\tMove failed\t" reason[j] paths
+            else if (g in reason) print $1 "\tMove failed\t" reason[g] paths
+            else if (paths!="") print $1 "\tMapped\t" paths
+            else {broken=1; exit 1}
         }
+        END {if (broken || pending) exit 1}
     ' "$tmp/failures" "$tmp/bindings" > "$tmp/delivered" || return 1
     sort -T "$tmp" -n -k1,1 "$tmp/early" "$tmp/delivered" > "$tmp/status" || return 1
     FM_DIR=$tmp awk -F '\t' '
@@ -1515,7 +1571,7 @@ build_result() {
             rc=(getline s < status_file)
             if (rc<0) exit 1
             if (rc==0) {wanted=0; return}
-            split(s,info,"\t"); wanted=info[1]+0
+            parts=split(s,info,"\t"); wanted=info[1]+0
         }
         function quoted(value) {
             gsub(/"/,"\"\"",value)
@@ -1525,7 +1581,7 @@ build_result() {
             status_file=ENVIRON["FM_DIR"] "/status"
             user_file=ENVIRON["FM_DIR"] "/mapping.csv"
             bom=sprintf("%c%c%c",239,187,191)
-            print bom "\"Business Type\",\"Business Number\",\"Original File Name\",\"Server File Name\",\"File Creation Time\",\"remark\"" > user_file
+            print bom "\"Business Type\",\"Business Number\",\"Original File Name\",\"Server File Name\",\"File Creation Time\",\"remark\",\"Final File Path\"" > user_file
             advance()
         }
         NR==1 { print; next }
@@ -1542,9 +1598,14 @@ build_result() {
             gsub(/%25/,"%",projection)
             gsub(/%0A/,"\n",record)
             gsub(/%25/,"%",record)
-            state=""; reason=""
+            state=""; reason=""; final_paths=""
             if (wanted==id) {
                 state=info[2]; reason=info[3]
+                for (i=4; i<=parts; i++) {
+                    if (i>4) final_paths=final_paths "\n"
+                    final_paths=final_paths info[i]
+                }
+                if (state=="Mapped" && final_paths=="") exit 1
                 if (state=="Mapping conflict" || state=="Move failed") errors++
                 advance()
             }
@@ -1559,7 +1620,7 @@ build_result() {
                     if (remark=="") remark="Not found: no exact filename match in the source folder (case-sensitive)."
                 } else if (state=="Mapping conflict" || state=="Move failed") remark=state ": " reason
                 else exit 1
-                print projection "," quoted(remark) > user_file
+                print projection "," quoted(remark) "," quoted(final_paths) > user_file
             }
             print record "," quoted(state) "," quoted(reason)
         }
@@ -1625,10 +1686,10 @@ build_preview() {
             target=ENVIRON["FM_TARGET"]
             progress=ENVIRON["FM_PROGRESS"]
             bom=sprintf("%c%c%c",239,187,191)
-            print bom "\"Excel Row\",\"Status\",\"Remark\",\"Match File Name\",\"Source Count\",\"Business Type\",\"Business Number\",\"Folder ID\",\"Original File Name\",\"File Creation Time\",\"Planned Folder\",\"First Source Path\""
+            print bom "\"Excel Row\",\"Status\",\"Remark\",\"Match File Name\",\"Source Count\",\"Business Type\",\"Business Number\",\"Folder ID\",\"Original File Name\",\"File Creation Time\",\"Planned Folder\",\"First Source Path\",\"Business Creation Time\""
         }
         {
-            if (NF!=3 || (getline line < status_file)!=1 || split(line,info,"\t")<2 || info[1]!=$1) exit 1
+            if (NF!=4 || (getline line < status_file)!=1 || split(line,info,"\t")<2 || info[1]!=$1) exit 1
             status=info[2]; reason=info[3]
             count=""; folder=""; path=""
             if (status=="Matched") {
@@ -1638,7 +1699,7 @@ build_preview() {
             } else if (status=="Move failed") status="Invalid"
             else if (status=="Mapping conflict") status="Conflict"
             else exit 1
-            print quoted($1) "," quoted(status) "," quoted(reason) "," unpack($2) "," quoted(count) "," unpack($3) "," quoted(folder) "," quoted(path)
+            print quoted($1) "," quoted(status) "," quoted(reason) "," unpack($2) "," quoted(count) "," unpack($3) "," quoted(folder) "," quoted(path) "," unpack($4)
             if (progress!="" && NR%10000==0) {
                 printf "Preparing preview | %d rows reviewed\n", NR > progress
                 close(progress)
@@ -1755,12 +1816,12 @@ check_preview() (
     for part in early valid folders bindings review metrics; do
         : > "$tmp/$part" || exit 1
     done
-    printf '%s\n' 'GC_CTX_TYPE_CD,CTX_ID,STORED_FILE_NAME,FILE_CREATE_DATETIME' \
-        'WO,001,one.pdf,2025-05-01' 'EQ,002,two.pdf,2025-05-01' 'PM,,bad.pdf,2025-05-01' > "$tmp/input.csv" || exit 1
+    printf '%s\n' 'GC_CTX_TYPE_CD,CTX_ID,STORED_FILE_NAME,FILE_CREATE_DATETIME,BUSINESS_CREATE_DATETIME' \
+        'WO,001,one.pdf,2025-05-01,' 'EQ,002,two.pdf,2025-05-01,' 'PM,,bad.pdf,2025-05-01,2024-01-01' > "$tmp/input.csv" || exit 1
     printf 'one.pdf\t%s/one.pdf\nother.pdf\t%s/other.pdf\n' "$tmp" "$tmp" > "$tmp/sources" || exit 1
     read_records && prepare_rules && match_files > "$tmp/totals" && build_preview || exit 1
-    awk -F, 'NR==2 && $2=="\"Matched\"" {a++}
-             NR==3 && $2=="\"Not found\"" {a++}
+    awk -F, 'NR==2 && $2=="\"Matched\"" && index($0,"/NULL_DATE/WO/001") {a++}
+             NR==3 && $2=="\"Not found\"" && !index($0,"/NULL_DATE/") {a++}
              NR==4 && $2=="\"Invalid\"" {a++}
              END {if (a!=3 || NR!=4) exit 1}' "$tmp/preview.csv" || exit 1
     awk -F, 'NR==2 && $1=="\"Matched\"" {a++}
@@ -1797,8 +1858,8 @@ check_pipeline() (
     fi
     # Ask the planners for output records, all restricted to the sample folder.
     mode=apply
-    printf '%s\n' 'GC_CTX_TYPE_CD,CTX_ID,STORED_FILE_NAME,FILE_CREATE_DATETIME' \
-        'WO,1001,example.pdf,2025-01-01 00:00:00' > "$tmp/input.csv" || exit 1
+    printf '%s\n' 'GC_CTX_TYPE_CD,CTX_ID,STORED_FILE_NAME,FILE_CREATE_DATETIME,BUSINESS_CREATE_DATETIME' \
+        'WO,1001,example.pdf,2025-01-01 00:00:00,2024-01-01' > "$tmp/input.csv" || exit 1
     for part in early valid actions bindings folders failures; do
         : > "$tmp/$part" || exit 1
     done
@@ -1807,9 +1868,13 @@ check_pipeline() (
     printf 'example.pdf\t%s/example.pdf\n' "$tmp" > "$tmp/sources" || exit 1
     match_files > "$tmp/counts" || die 1 'Check failed while matching sample names.'
     [ -s "$tmp/actions" ] || die 1 'A known sample file did not match.'
+    IFS= read -r plan_folder < "$tmp/folders" || exit 1
+    [ "$plan_folder" = '2024/WO/1001' ] || die 1 'Incorrect business year in sample folder.'
+    printf '1\t1\t/check/2024/WO/1001/example.pdf\n1\t2\t/check/2024/WO/1001/example_2.pdf\n' > "$tmp/saved" || exit 1
     build_result || die 1 'Check failed while creating a sample result.'
     IFS= read -r outcome < "$tmp/status" || exit 1
-    [ "$outcome" = "2${tab}Mapped${tab}" ] || die 1 'The sample row has the wrong status.'
+    [ "$outcome" = "2${tab}Mapped${tab}${tab}/check/2024/WO/1001/example.pdf${tab}/check/2024/WO/1001/example_2.pdf" ] ||
+        die 1 'Incorrect sample status or destination paths.'
     if has zip; then
         # AIX must be able to remove and recreate the writer directory on the
         # second workbook, including when the first one has already succeeded.
@@ -1959,7 +2024,7 @@ else
     set_phase 'Reading CSV input'
     cat "$excel" > "$tmp/input.csv" || die 1 'Cannot read input CSV.'
 fi
-for file in early valid actions bindings folders failures; do
+for file in early valid actions bindings folders failures saved; do
     : > "$tmp/$file" || die 1 'Cannot write temporary files.'
 done
 if [ "$mode" = preview ]; then
@@ -1976,7 +2041,7 @@ prepare_rules || die 1 'Cannot prepare mapping rules.'
 rm -f "$tmp/valid" "$tmp/by-folder" "$tmp/by-name" "$tmp/ambiguous"
 if [ "$mode" = report ]; then
     set_phase 'Reconciling records with the operation log'
-    recover_records || die 1 'Cannot reconcile the log. Check the original workbook, columns and matching log. No attachments were moved.'
+    recover_records || die 1 'Cannot reconcile the log. Check the original workbook and columns. For older logs with both date columns use report --legacy-file-date. No attachments were moved.'
     rm -f "$tmp/events" "$tmp/replay"
 else
     set_phase 'Scanning the source directory and subdirectories'

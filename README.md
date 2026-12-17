@@ -1,12 +1,23 @@
-# 文件匹配与分类工具 v1.7
+# 文件匹配与分类工具 v1.8
 
-**[下载 AIX 独立 Shell v1.7 压缩包](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.7/FileMappingTool-v1.7-AIX-Shell-Standalone.zip)** · [使用说明](AIX-Shell-Standalone/README.md) · [配置模板](AIX-Shell-Standalone/mapping.config) · [更新记录](CHANGELOG.md)
+**[下载 AIX 独立 Shell v1.8 压缩包](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.8/FileMappingTool-v1.8-AIX-Shell-Standalone.zip)** · [使用说明](AIX-Shell-Standalone/README.md) · [配置模板](AIX-Shell-Standalone/mapping.config) · [更新记录](CHANGELOG.md)
 
 工具在 AIX 上递归查找附件，按完整文件名精确匹配，区分大小写。先运行 `preview` 生成 Excel，对照原表和源文件检查结果。只有 `apply` 会移动附件。
 
+## v1.8 归档规则
+
+按年归档时，原表必须同时包含 `BUSINESS_CREATE_DATETIME` 和 `GC_CTX_TYPE_CD`。脚本用业务创建年份、业务类型和目录编号建立文件夹。文件创建时间 `FILE_CREATE_DATETIME` 仅供报表展示。
+
+| 业务日期和匹配情况 | 正式归档结果 |
+| --- | --- |
+| 业务日期为 2025 年，匹配到附件 | 例如 `2025/WO/1001/a01.pdf` |
+| 业务日期为空、仅有空白或为 `NULL`，匹配到附件 | 例如 `NULL_DATE/WO/1002/b02.pdf` |
+| 业务日期为空，未匹配到附件 | 不为该行建目录。所有空日期行都未匹配时，不新建 `NULL_DATE`。 |
+| 业务日期非空但格式无效 | 预览标记为 `Invalid`，该行不归档。 |
+
 ## 升级与预览
 
-压缩包内有 `file-mapping.sh`、`mapping.config` 和中文说明。无需 Java 或 Python。**从 v1.6 升级只需替换脚本，保留自己的配置和原表。** 从 v1.5.1 或更早版本升级时，可在原配置末尾添加以下两行。第一行让程序在脚本目录下创建临时工作目录，第二行把提醒间隔设为 30 秒。
+压缩包内有 `file-mapping.sh`、`mapping.config` 和中文说明。无需 Java 或 Python。**从 v1.7 升级请替换脚本，保留自己的配置。** 先确认原表有 `BUSINESS_CREATE_DATETIME` 列。如果是旧表，请从数据源补入这一列，再预览或归档。 从 v1.5.1 或更早版本升级时，可在原配置末尾添加以下两行。第一行让程序在脚本目录下创建临时工作目录，第二行把提醒间隔设为 30 秒。
 
 ```text
 TEMP_DIR=.
@@ -29,7 +40,7 @@ sh file-mapping.sh preview
 
 | 工作表 | 查看方法 |
 | --- | --- |
-| **Mapping Preview** | 在 B 列筛选 `Invalid`、`Conflict` 或 `Not found`，在 C 列查看原因，再按 A 列行号回到原表。对 `Matched` 行核对文件数、预计目录和第一个源路径。 |
+| **Mapping Preview** | 在 B 列筛选 `Invalid`、`Conflict` 或 `Not found`，在 C 列查看原因，再按 A 列行号回到原表。对 `Matched` 行核对 M 列业务创建时间与 K 列预计目录。预览不会创建归档目录。 |
 | **Source Files** | 每个实际文件占一行。按 A 列筛选 `Unmatched`，检查尚未对应到有效记录的附件。按文件名筛选可检查不同子目录的同名文件。 |
 
 `Matched` 代表预览时能找到文件。正式运行会重新读取原表和扫描附件。**只检查就停在这里。** 预览表包含服务器路径，供核对人员使用。
@@ -38,9 +49,9 @@ sh file-mapping.sh preview
 
 ## 确认后正式归档
 
-确认无误后运行一次 `sh file-mapping.sh apply`。脚本按年份、业务类型和编号建目录，例如 `2025/WO/1001/a01.pdf`。同目录重名文件自动编号，多个目标分别保存。业务用户使用 `_mapping_table` 表，F 列 `remark` 标注 `mapped` 或具体原因。管理员保留内部结果和 `_log.csv`。
+确认无误后运行一次 `sh file-mapping.sh apply`。脚本按年份、业务类型和编号建目录，例如 `2025/WO/1001/a01.pdf`。同目录重名文件自动编号，多个目标分别保存。业务用户使用 `_mapping_table` 表，F 列 `remark` 标注 `mapped` 或具体原因。G 列 `Final File Path` 列出实际保存的绝对路径，包含自动改名后的文件名。多个路径在同一单元格内分行显示。没有写入成功的文件时，G 列留空。管理员保留内部结果和 `_log.csv`。
 
-若中途中断，请先核对源目录、目标目录和操作日志。确认归档完成且仅需补正式报表时，可用 `sh file-mapping.sh report --excel map.xlsx --log "batch_log.csv"`，替换为实际文件名。该命令不移动附件。
+若中途中断，请先核对源目录、目标目录和操作日志。确认归档完成且仅需补正式报表时，可用 `sh file-mapping.sh report --excel map.xlsx --log "batch_log.csv"`，替换为实际文件名。该命令不移动附件。如果旧版原表同时含两种日期列，请按[使用说明](AIX-Shell-Standalone/README.md)为补表命令添加 `--legacy-file-date`。
 
 ## 维护范围
 

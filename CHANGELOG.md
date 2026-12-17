@@ -1,3 +1,11 @@
+# v1.8 · AIX 独立 Shell 版
+
+- 分年归档改用 `BUSINESS_CREATE_DATETIME`。业务日期为空时，只有匹配到附件才会在 `NULL_DATE` 下建立对应的类型和编号目录。
+- 预览表 M 列增加业务创建时间，便于核对 K 列预计目录。J 列仍显示附件创建时间。
+- 正式 Mapping Table 的 G 列 `Final File Path` 记录实际保存路径，包含最终文件名。若保存了多个副本，按行列出全部成功路径。
+- 支持从旧操作日志补表。旧批次的输入表若含两列日期，可在 `report` 中使用 `--legacy-file-date`，按旧规则还原。
+- v1.7 的配置可继续使用。[下载 v1.8](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.8/FileMappingTool-v1.8-AIX-Shell-Standalone.zip) · [使用说明](AIX-Shell-Standalone/README.md) · [配置模板](AIX-Shell-Standalone/mapping.config)
+
 # v1.7 · AIX 独立 Shell 版
 
 - `preview` 完成后自动生成可筛选的两页 Excel，无需执行 `apply`。原表和源附件保持不变。
