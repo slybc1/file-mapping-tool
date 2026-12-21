@@ -1,6 +1,6 @@
 #!/bin/sh
 # File Mapping Tool for AIX. Run with sh. All mapping logic is in this file.
-version='File Mapping Tool v1.8 (AIX standalone Shell)'
+version='File Mapping Tool v1.8.1 (AIX standalone Shell)'
 case ${1-} in
     --version|-V) printf '%s\n' "$version"; exit 0 ;;
 esac
@@ -1147,7 +1147,8 @@ read_records() {
         original=original_name()
         number=pick(num); server=pick(stored)
         if (kind!="" || number!="" || original!="" || server!="" || stamp!="" || business_stamp!="" || ident!="" || name!="") {
-            projection=quote(kind) "," quote(number) "," quote(original) "," quote(server) "," quote(stamp)
+            # Use the folder identifier for Business Number in both apply and report.
+            projection=quote(kind) "," quote(ident) "," quote(original) "," quote(server) "," quote(stamp)
             gsub(/%/,"%25",projection)
             gsub(/\n/,"%0A",projection)
             gsub(/\t/,"%09",projection)

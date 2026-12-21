@@ -1,3 +1,9 @@
+# v1.8.1 · AIX 独立 Shell 版
+
+- 正式用户表 B 列 `Business Number` 使用归档目录编号 `CTX_ID`，与实际文件夹名称一致。用 `report` 补表时也按此规则填写。
+- 预览表仍分别展示业务编号和目录编号。文件匹配、归档路径、内部结果和日志规则保持不变。
+- 可沿用 v1.8 配置。[下载 v1.8.1](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.8.1/FileMappingTool-v1.8.1-AIX-Shell-Standalone.zip) · [使用说明](AIX-Shell-Standalone/README.md) · [配置模板](AIX-Shell-Standalone/mapping.config)
+
 # v1.8 · AIX 独立 Shell 版
 
 - 分年归档改用 `BUSINESS_CREATE_DATETIME`。业务日期为空时，只有匹配到附件才会在 `NULL_DATE` 下建立对应的类型和编号目录。

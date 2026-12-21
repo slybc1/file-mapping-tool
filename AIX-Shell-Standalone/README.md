@@ -1,12 +1,16 @@
-# AIX 独立 Shell v1.8 使用说明
+# AIX 独立 Shell v1.8.1 使用说明
 
-[下载 v1.8 压缩包](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.8/FileMappingTool-v1.8-AIX-Shell-Standalone.zip) · [脚本](file-mapping.sh) · [配置模板](mapping.config) · [纯文字版](使用说明.txt)
+[下载 v1.8.1 压缩包](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.8.1/FileMappingTool-v1.8.1-AIX-Shell-Standalone.zip) · [脚本](file-mapping.sh) · [配置模板](mapping.config) · [纯文字版](使用说明.txt)
 
 **先运行 `check`，再运行 `preview`。只想检查时，到预览这一步就可以停下。只有 `apply` 会移动附件。**
 
-## 1. 从 v1.7 升级
+## 1. 从 v1.8 升级
 
-等旧任务结束，替换 `file-mapping.sh`。保留原来的 `mapping.config`、原表和操作日志。v1.8 沿用原配置。
+等旧任务结束，替换 `file-mapping.sh`。保留原来的 `mapping.config`、原表和操作日志。新版本沿用原配置。
+
+本次只改了正式用户表 `_mapping_table` 的 B 列 `Business Number`。它和归档文件夹都取自 `CTX_ID`。如果已用 v1.8 完成归档，只需按第 6 节用 `report` 重新生成报表，无需再运行 `apply`。
+
+从 v1.7 或更早版本升级，还需留意以下规则。
 
 - **改用业务创建时间分年。** 按年份、业务类型和编号归档时，原表要同时有 `BUSINESS_CREATE_DATETIME` 和 `GC_CTX_TYPE_CD` 两列。旧表若只有文件时间列 `FILE_CREATE_DATETIME`，先从数据源补入业务创建时间列，再预览或归档。
 - **空日期有自己的目录。** 有业务时间列，但单元格为空、只有空白，或填了 `NULL`（大小写不限）时，附件归到 `NULL_DATE/业务类型/目录编号/`。程序不会用文件时间填补业务年份。非空日期无法识别时，预览标为 `Invalid`，该行不执行归档。
@@ -32,7 +36,9 @@ EQ,EQ-003,1003,Check.pdf,c03.pdf,2026-01-05 11:00:00,2025-02-30
 | b02.txt | 业务日期为空，放到 /data/testresult/NULL_DATE/PM/1002/b02.txt |
 | c03.pdf | 2 月 30 日无效，预览显示 Invalid。请先修正业务日期。 |
 
-程序在源目录和全部子目录中查找 `STORED_FILE_NAME`，按完整文件名匹配，区分大小写和扩展名。目录编号取自 `CTX_ID`。用户表优先显示 `BUSINESS_NUMBER`，没有该列时显示目录编号。`FILE_CREATE_DATETIME` 可省略，省略后报表中的文件创建时间留空。
+程序在源目录和全部子目录中查找 `STORED_FILE_NAME`，按完整文件名匹配，区分大小写和扩展名。`FILE_CREATE_DATETIME` 可省略，省略后报表中的文件创建时间留空。
+
+以上面的第一行为例，`BUSINESS_NUMBER` 是 `WO-001`，`CTX_ID` 是 `1001`。预览表 G 列仍显示 `WO-001`，H 列 `Folder ID` 显示 `1001`。正式用户表 B 列显示 `1001`，与文件所在的文件夹同名。若这一行的 `CTX_ID` 为空，B 列也留空，原因见 F 列。
 
 原有的两列 CSV 仍可使用。例如表头是 `CTX_ID,STORED_FILE_NAME`，只按编号建目录，不加年份和业务类型层级。
 
@@ -70,7 +76,7 @@ cd /data/Test
 sh file-mapping.sh check
 ```
 
-核对版本为 `v1.8`，原表、源目录、目标目录和临时目录路径正确。看到 `Check passed.` 再继续。自检只使用临时样例。读取 Excel 需要 `unzip`，生成 Excel 需要 `zip`。如果没有 `unzip`，将工作表另存为 UTF-8 逗号分隔的 `map.csv`，修改配置为 `EXCEL=map.csv`。
+核对版本为 `v1.8.1`，原表、源目录、目标目录和临时目录路径正确。看到 `Check passed.` 再继续。自检只使用临时样例。读取 Excel 需要 `unzip`，生成 Excel 需要 `zip`。如果没有 `unzip`，将工作表另存为 UTF-8 逗号分隔的 `map.csv`，修改配置为 `EXCEL=map.csv`。
 
 ```sh
 sh file-mapping.sh preview
@@ -117,7 +123,9 @@ sh file-mapping.sh apply
 
 | 用户表列 | 内容 |
 | --- | --- |
-| A–D | 业务类型、业务编号、附件原名、服务器文件名 |
+| A | 业务类型 |
+| B · Business Number | 归档目录编号，取自 `CTX_ID` |
+| C–D | 附件原名、服务器文件名 |
 | E · File Creation Time | 来自 FILE_CREATE_DATETIME，缺少该列或没有值时留空 |
 | F · remark | 成功时为 mapped，其他情况写明原因 |
 | G · Final File Path | 实际成功写入的绝对路径，含最终文件名 |
@@ -132,7 +140,7 @@ sh file-mapping.sh apply
 sh file-mapping.sh report --excel map.xlsx --log "batch_log.csv" --result recovered.xlsx
 ```
 
-只有旧日期列 `FILE_CREATE_DATETIME` 的旧表，补表时自动按旧规则还原。**如果旧版归档时原表就有两种日期列**，用下面这一行按文件创建时间对应旧日志。此选项仅用于 `report`。
+只有旧日期列 `FILE_CREATE_DATETIME` 的旧表，补表时自动按旧规则还原。**如果在 v1.7 或更早版本中按文件创建时间归档，且原表有两种日期列**，用下面这一行按文件创建时间对应旧日志。此选项仅用于 `report`。
 
 ```sh
 sh file-mapping.sh report --legacy-file-date --excel map.xlsx --log "batch_log.csv" --result recovered.xlsx
