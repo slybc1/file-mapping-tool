@@ -1,3 +1,10 @@
+# v1.9 · AIX 独立 Shell 版
+
+- 正式用户表新增 C 列 `Source Business Number`，仅为 COC 和 Term WO order 显示同一行的 `BUSINESS_NUMBER`。其他类型、缺列或空值时留空。
+- B 列保持为归档目录编号，原 C 至 G 列顺延为 D 至 H 列。备注在 G 列，最终路径在 H 列。
+- `apply` 和 `report` 都生成新版用户表。预览、文件匹配和归档规则不变，可沿用 v1.8.1 配置。
+- [下载 v1.9](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.9/FileMappingTool-v1.9-AIX-Shell-Standalone.zip) · [使用说明](AIX-Shell-Standalone/README.md) · [配置模板](AIX-Shell-Standalone/mapping.config)
+
 # v1.8.1 · AIX 独立 Shell 版
 
 - 正式用户表 B 列 `Business Number` 使用归档目录编号 `CTX_ID`，与实际文件夹名称一致。用 `report` 补表时也按此规则填写。

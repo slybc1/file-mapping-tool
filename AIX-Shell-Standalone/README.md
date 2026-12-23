@@ -1,21 +1,26 @@
-# AIX 独立 Shell v1.8.1 使用说明
+# AIX 独立 Shell v1.9 使用说明
 
-[下载 v1.8.1 压缩包](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.8.1/FileMappingTool-v1.8.1-AIX-Shell-Standalone.zip) · [脚本](file-mapping.sh) · [配置模板](mapping.config) · [纯文字版](使用说明.txt)
+[下载 v1.9 压缩包](https://raw.githubusercontent.com/slybc1/file-mapping-tool/main/AIX-Shell-Standalone/downloads/v1.9/FileMappingTool-v1.9-AIX-Shell-Standalone.zip) · [脚本](file-mapping.sh) · [配置模板](mapping.config) · [纯文字版](使用说明.txt)
 
 **先运行 `check`，再运行 `preview`。只想检查时，到预览这一步就可以停下。只有 `apply` 会移动附件。**
 
-## 1. 从 v1.8 升级
+## 1. 从 v1.8 或 v1.8.1 升级
 
 等旧任务结束，替换 `file-mapping.sh`。保留原来的 `mapping.config`、原表和操作日志。新版本沿用原配置。
 
-本次只改了正式用户表 `_mapping_table` 的 B 列 `Business Number`。它和归档文件夹都取自 `CTX_ID`。如果已用 v1.8 完成归档，只需按第 6 节用 `report` 重新生成报表，无需再运行 `apply`。
+正式用户表 `_mapping_table` 新增了 C 列 `Source Business Number`。B 列仍是文件夹编号 `CTX_ID`。原来的 C 至 G 列向右移动一列，备注在 G 列，文件路径在 H 列。
+
+- 当 `GC_CTX_TYPE_CD` 为 COC 或 Term WO order 时，C 列显示同一行的 `BUSINESS_NUMBER`。即使附件未匹配，仍显示这个编号。
+- 其他类型的 C 列一律留空。原表没有 `BUSINESS_NUMBER` 这一列或该行没有值时，C 列也留空。
+- 识别这两种类型时忽略大小写，兼容 `Term WO order`、`TERM_WO_ORDER` 和 `TERM_WORK_ORDER`。普通 `WORK_ORDER` 的 C 列留空。原有目录名和文件名匹配规则不变。
+
+已经完成归档的批次，直接按第 6 节用原表和操作日志运行 `report` 即可。不要为了补表再次执行 `apply`。
 
 从 v1.7 或更早版本升级，还需留意以下规则。
 
 - **改用业务创建时间分年。** 按年份、业务类型和编号归档时，原表要同时有 `BUSINESS_CREATE_DATETIME` 和 `GC_CTX_TYPE_CD` 两列。旧表若只有文件时间列 `FILE_CREATE_DATETIME`，先从数据源补入业务创建时间列，再预览或归档。
 - **空日期有自己的目录。** 有业务时间列，但单元格为空、只有空白，或填了 `NULL`（大小写不限）时，附件归到 `NULL_DATE/业务类型/目录编号/`。程序不会用文件时间填补业务年份。非空日期无法识别时，预览标为 `Invalid`，该行不执行归档。
 - **预览不创建归档目录。** 正式归档时，空日期行找不到附件就不会为该行建目录。如果所有空日期行都没有匹配，连 `NULL_DATE` 目录也不会新建。
-- **正式用户表新增 G 列。** 在 `Final File Path` 查看实际保存位置，包含最终文件名。文件时间仍在 E 列。
 
 ## 2. 准备原表
 
@@ -23,8 +28,8 @@
 
 ```csv
 GC_CTX_TYPE_CD,BUSINESS_NUMBER,CTX_ID,ORIGINAL_FILE_NAME,STORED_FILE_NAME,FILE_CREATE_DATETIME,BUSINESS_CREATE_DATETIME
-WO,WO-001,1001,Report.pdf,a01.pdf,2026-01-03 09:00:00,2025-12-31 23:59:59
-PM,PM-002,1002,Notes.txt,b02.txt,2026-01-04 10:00:00,
+COC,WO-001,1001,Report.pdf,a01.pdf,2026-01-03 09:00:00,2025-12-31 23:59:59
+Term WO order,T-002,1002,Notes.txt,b02.txt,2026-01-04 10:00:00,
 EQ,EQ-003,1003,Check.pdf,c03.pdf,2026-01-05 11:00:00,2025-02-30
 ```
 
@@ -32,13 +37,13 @@ EQ,EQ-003,1003,Check.pdf,c03.pdf,2026-01-05 11:00:00,2025-02-30
 
 | 服务器文件名 | 预期结果 |
 | --- | --- |
-| a01.pdf | 业务日期在 2025 年，放到 /data/testresult/2025/WO/1001/a01.pdf |
-| b02.txt | 业务日期为空，放到 /data/testresult/NULL_DATE/PM/1002/b02.txt |
+| a01.pdf | 业务日期在 2025 年，放到 /data/testresult/2025/COC/1001/a01.pdf |
+| b02.txt | 业务日期为空，放到 /data/testresult/NULL_DATE/Term WO order/1002/b02.txt |
 | c03.pdf | 2 月 30 日无效，预览显示 Invalid。请先修正业务日期。 |
 
 程序在源目录和全部子目录中查找 `STORED_FILE_NAME`，按完整文件名匹配，区分大小写和扩展名。`FILE_CREATE_DATETIME` 可省略，省略后报表中的文件创建时间留空。
 
-以上面的第一行为例，`BUSINESS_NUMBER` 是 `WO-001`，`CTX_ID` 是 `1001`。预览表 G 列仍显示 `WO-001`，H 列 `Folder ID` 显示 `1001`。正式用户表 B 列显示 `1001`，与文件所在的文件夹同名。若这一行的 `CTX_ID` 为空，B 列也留空，原因见 F 列。
+第一行是 COC，正式用户表 B 列显示 `1001`，C 列显示 `WO-001`。第二行是 Term WO order，B 列显示 `1002`，C 列显示 `T-002`。第三行是 EQ，B 列显示 `1003`，C 列留空。预览表列顺序保持不变，G 列仍显示业务编号，H 列显示目录编号。
 
 原有的两列 CSV 仍可使用。例如表头是 `CTX_ID,STORED_FILE_NAME`，只按编号建目录，不加年份和业务类型层级。
 
@@ -76,7 +81,7 @@ cd /data/Test
 sh file-mapping.sh check
 ```
 
-核对版本为 `v1.8.1`，原表、源目录、目标目录和临时目录路径正确。看到 `Check passed.` 再继续。自检只使用临时样例。读取 Excel 需要 `unzip`，生成 Excel 需要 `zip`。如果没有 `unzip`，将工作表另存为 UTF-8 逗号分隔的 `map.csv`，修改配置为 `EXCEL=map.csv`。
+核对版本为 `v1.9`，原表、源目录、目标目录和临时目录路径正确。看到 `Check passed.` 再继续。自检只使用临时样例。读取 Excel 需要 `unzip`，生成 Excel 需要 `zip`。如果没有 `unzip`，将工作表另存为 UTF-8 逗号分隔的 `map.csv`，修改配置为 `EXCEL=map.csv`。
 
 ```sh
 sh file-mapping.sh preview
@@ -125,12 +130,13 @@ sh file-mapping.sh apply
 | --- | --- |
 | A | 业务类型 |
 | B · Business Number | 归档目录编号，取自 `CTX_ID` |
-| C–D | 附件原名、服务器文件名 |
-| E · File Creation Time | 来自 FILE_CREATE_DATETIME，缺少该列或没有值时留空 |
-| F · remark | 成功时为 mapped，其他情况写明原因 |
-| G · Final File Path | 实际成功写入的绝对路径，含最终文件名 |
+| C · Source Business Number | 仅 COC 和 Term WO order 取同一行的 `BUSINESS_NUMBER` |
+| D–E | 附件原名、服务器文件名 |
+| F · File Creation Time | 来自 FILE_CREATE_DATETIME，缺少该列或没有值时留空 |
+| G · remark | 成功时为 mapped，其他情况写明原因 |
+| H · Final File Path | 实际成功写入的绝对路径，含最终文件名 |
 
-例如目标目录原有 `a01.pdf`，新文件可能保存为 `a01_2.pdf`，G 列会显示 `/data/testresult/2025/WO/1001/a01_2.pdf`。同一条记录对应多个成功路径时，G 列在同一单元格内分行列出，可展开行高查看。没有成功写入时 G 列为空。若部分操作失败，G 列仍显示已写入的路径，务必同时看 F 列和日志。
+例如目标目录原有 `a01.pdf`，新文件可能保存为 `a01_2.pdf`，H 列会显示 `/data/testresult/2025/COC/1001/a01_2.pdf`。同一条记录对应多个成功路径时，H 列在同一单元格内分行列出，可展开行高查看。没有成功写入时 H 列为空。若部分操作失败，H 列仍显示已写入的路径，务必同时看 G 列和日志。
 
 ## 6. 只补报表，不重复移动
 
@@ -146,7 +152,7 @@ sh file-mapping.sh report --excel map.xlsx --log "batch_log.csv" --result recove
 sh file-mapping.sh report --legacy-file-date --excel map.xlsx --log "batch_log.csv" --result recovered.xlsx
 ```
 
-看到 `Reports rebuilt. No files were moved.` 后打开 `recovered_mapping_table.xlsx`。G 列来自原日志中记录的实际去向。补表不会扫描或移动附件，无法确认文件后来是否被改名或移走。日志没有记录的行不能凭预计目录推算实际路径。
+看到 `Reports rebuilt. No files were moved.` 后打开 `recovered_mapping_table.xlsx`。H 列来自原日志中记录的实际去向。补表不会扫描或移动附件，无法确认文件后来是否被改名或移走。日志没有记录的行不能凭预计目录推算实际路径。
 
 ## 7. 大表进度与中断
 

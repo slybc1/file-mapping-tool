@@ -1,6 +1,6 @@
 #!/bin/sh
 # File Mapping Tool for AIX. Run with sh. All mapping logic is in this file.
-version='File Mapping Tool v1.8.1 (AIX standalone Shell)'
+version='File Mapping Tool v1.9 (AIX standalone Shell)'
 case ${1-} in
     --version|-V) printf '%s\n' "$version"; exit 0 ;;
 esac
@@ -795,7 +795,7 @@ XML
                 names[col] = column_name(col)
             style_attr = ""
             if (row == 1) style_attr = " s=\"1\""
-            else if (sheet == "Mapping Table" && (col == 6 || col == 7)) style_attr = " s=\"2\""
+            else if (sheet == "Mapping Table" && (col == 7 || col == 8)) style_attr = " s=\"2\""
             else if (preview) {
                 # Only generated row indices and counts are numbers. Never
                 # interpret a filename, ID or user-supplied text as a formula.
@@ -847,10 +847,11 @@ XML
             } else if (sheet == "Mapping Table") {
                 print "<cols><col min=\"1\" max=\"1\" width=\"19\" customWidth=\"1\"/>"
                 print "<col min=\"2\" max=\"2\" width=\"24\" customWidth=\"1\"/>"
-                print "<col min=\"3\" max=\"4\" width=\"45\" customWidth=\"1\"/>"
-                print "<col min=\"5\" max=\"5\" width=\"30\" customWidth=\"1\"/>"
-                print "<col min=\"6\" max=\"6\" width=\"72\" customWidth=\"1\"/>"
-                print "<col min=\"7\" max=\"7\" width=\"90\" customWidth=\"1\"/></cols>"
+                print "<col min=\"3\" max=\"3\" width=\"31\" customWidth=\"1\"/>"
+                print "<col min=\"4\" max=\"5\" width=\"45\" customWidth=\"1\"/>"
+                print "<col min=\"6\" max=\"6\" width=\"30\" customWidth=\"1\"/>"
+                print "<col min=\"7\" max=\"7\" width=\"72\" customWidth=\"1\"/>"
+                print "<col min=\"8\" max=\"8\" width=\"90\" customWidth=\"1\"/></cols>"
             }
             print "<sheetData>"
         }
@@ -888,8 +889,8 @@ XML
                 write_cell()
                 in_field = 0
                 if (following == "") {
-                    if (sheet == "Mapping Table" && col != 7)
-                        fail("the mapping table requires exactly seven fields per row")
+                    if (sheet == "Mapping Table" && col != 8)
+                        fail("the mapping table requires exactly eight fields per row")
                     if (preview && col != columns)
                         fail("expected " columns " fields per preview row")
                     if (col > widest)
@@ -1042,7 +1043,6 @@ read_records() {
         if (id==fn || id==dt || id==typ || fn==dt || fn==typ || id==file_dt || fn==file_dt) fail("select distinct columns")
         if (!stored) stored=fn
         num=lookup("BUSINESS_NUMBER")
-        if (!num) num=id
         orig=lookup("ORIGINAL_FILE_NAME")
         uploaded=lookup("UPLOADED_FILE_NAME")
         display=lookup("DISPLAY_FILE_NAME")
@@ -1123,9 +1123,17 @@ read_records() {
         gsub(/\r/,"%0D",value)
         return value
     }
-    function preview_row(    fields) {
-        fields=quote(kind) "," quote(pick(num)) "," quote(ident) "," quote(original_name()) "," quote(stamp)
+    function preview_row(    fields,preview_number) {
+        # Only the preview substitutes the folder ID when the header is missing.
+        preview_number=num ? pick(num) : ident
+        fields=quote(kind) "," quote(preview_number) "," quote(ident) "," quote(original_name()) "," quote(stamp)
         print row "\t" packed(quote(name)) "\t" packed(fields) "\t" packed(quote(business_stamp)) > review
+    }
+    function source_number(type_code, value) {
+        type_code=toupper(type_code)
+        gsub(/[ _]+/, "_", type_code)
+        if (type_code=="COC" || type_code=="TERM_WO_ORDER" || type_code=="TERM_WORK_ORDER") return value
+        return ""
     }
     function write_row(    i,v,original,number,server,record,projection) {
         record=""
@@ -1147,8 +1155,8 @@ read_records() {
         original=original_name()
         number=pick(num); server=pick(stored)
         if (kind!="" || number!="" || original!="" || server!="" || stamp!="" || business_stamp!="" || ident!="" || name!="") {
-            # Use the folder identifier for Business Number in both apply and report.
-            projection=quote(kind) "," quote(ident) "," quote(original) "," quote(server) "," quote(stamp)
+            # Column B is the folder ID. Column C may only use the source value.
+            projection=quote(kind) "," quote(ident) "," quote(source_number(kind,number)) "," quote(original) "," quote(server) "," quote(stamp)
             gsub(/%/,"%25",projection)
             gsub(/\n/,"%0A",projection)
             gsub(/\t/,"%09",projection)
@@ -1582,7 +1590,7 @@ build_result() {
             status_file=ENVIRON["FM_DIR"] "/status"
             user_file=ENVIRON["FM_DIR"] "/mapping.csv"
             bom=sprintf("%c%c%c",239,187,191)
-            print bom "\"Business Type\",\"Business Number\",\"Original File Name\",\"Server File Name\",\"File Creation Time\",\"remark\",\"Final File Path\"" > user_file
+            print bom "\"Business Type\",\"Business Number\",\"Source Business Number\",\"Original File Name\",\"Server File Name\",\"File Creation Time\",\"remark\",\"Final File Path\"" > user_file
             advance()
         }
         NR==1 { print; next }
@@ -1859,8 +1867,10 @@ check_pipeline() (
     fi
     # Ask the planners for output records, all restricted to the sample folder.
     mode=apply
-    printf '%s\n' 'GC_CTX_TYPE_CD,CTX_ID,STORED_FILE_NAME,FILE_CREATE_DATETIME,BUSINESS_CREATE_DATETIME' \
-        'WO,1001,example.pdf,2025-01-01 00:00:00,2024-01-01' > "$tmp/input.csv" || exit 1
+    printf '%s\n' 'GC_CTX_TYPE_CD,CTX_ID,STORED_FILE_NAME,BUSINESS_NUMBER,BUSINESS_CREATE_DATETIME' \
+        'WO,1001,example.pdf,W-01,2024-01-01' \
+        'COC,1002,second.pdf,00037,2024-01-01' \
+        'Term WO order,1003,third.pdf,T-03,2024-01-01' > "$tmp/input.csv" || exit 1
     for part in early valid actions bindings folders failures; do
         : > "$tmp/$part" || exit 1
     done
@@ -1873,6 +1883,12 @@ check_pipeline() (
     [ "$plan_folder" = '2024/WO/1001' ] || die 1 'Incorrect business year in sample folder.'
     printf '1\t1\t/check/2024/WO/1001/example.pdf\n1\t2\t/check/2024/WO/1001/example_2.pdf\n' > "$tmp/saved" || exit 1
     build_result || die 1 'Check failed while creating a sample result.'
+    # The first sample has two paths, so its last field spans two lines.
+    awk 'index($0,"\"WO\",\"1001\",\"\",")==1 {a++}
+         index($0,"\"COC\",\"1002\",\"00037\",")==1 {a++}
+         index($0,"\"Term WO order\",\"1003\",\"T-03\",")==1 {a++}
+         END {if (a!=3) exit 1}' "$tmp/mapping.csv" ||
+        die 1 'Incorrect business numbers in the sample mapping table.'
     IFS= read -r outcome < "$tmp/status" || exit 1
     [ "$outcome" = "2${tab}Mapped${tab}${tab}/check/2024/WO/1001/example.pdf${tab}/check/2024/WO/1001/example_2.pdf" ] ||
         die 1 'Incorrect sample status or destination paths.'
